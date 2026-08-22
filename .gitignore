@@ -1,0 +1,9 @@
+node_modules/
+dist/
+*.log
+
+# Never commit credentials. A refresh token in a repo is a live grant, and once it is in history a
+# working-tree delete does not remove it.
+**/.claude/.credentials.json
+.env
+.env.local

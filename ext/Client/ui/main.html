@@ -1,0 +1,740 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RM-FunBots Voice UI</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: 'Segoe UI', Arial, sans-serif;
+      background: transparent;
+      overflow: hidden;
+      pointer-events: none;
+    }
+
+    /* Recording Indicator */
+    #recording-indicator {
+      position: fixed;
+      top: 20px;
+      right: 20px;
+      display: none;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 20px;
+      background: rgba(255, 0, 0, 0.8);
+      border-radius: 25px;
+      color: white;
+      font-size: 14px;
+      font-weight: bold;
+      animation: pulse 1s infinite;
+    }
+
+    #recording-indicator.visible {
+      display: flex;
+    }
+
+    #recording-indicator .mic-icon {
+      width: 20px;
+      height: 20px;
+      fill: white;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.7; }
+    }
+
+    /* Bot Speech Indicator */
+    #bot-speech {
+      position: fixed;
+      bottom: 100px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: none;
+      padding: 10px 20px;
+      background: rgba(0, 0, 0, 0.7);
+      border-radius: 5px;
+      color: white;
+      font-size: 16px;
+      max-width: 600px;
+      text-align: center;
+    }
+
+    #bot-speech.visible {
+      display: block;
+    }
+
+    #bot-speech .bot-name {
+      color: #4CAF50;
+      font-weight: bold;
+      margin-right: 10px;
+    }
+
+    /* Voice Activity Bars */
+    #voice-activity {
+      position: fixed;
+      bottom: 20px;
+      left: 20px;
+      display: none;
+      gap: 3px;
+      align-items: flex-end;
+      height: 30px;
+    }
+
+    #voice-activity.visible {
+      display: flex;
+    }
+
+    #voice-activity .bar {
+      width: 4px;
+      background: #4CAF50;
+      transition: height 0.05s ease;
+    }
+
+    /* Command Menu Styles */
+    #command-menu {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      display: none;
+      flex-direction: column;
+      background: rgba(0, 0, 0, 0.85);
+      border: 2px solid rgba(100, 200, 255, 0.5);
+      border-radius: 10px;
+      padding: 15px;
+      min-width: 280px;
+      pointer-events: auto;
+    }
+
+    #command-menu.visible {
+      display: flex;
+    }
+
+    #command-menu .menu-title {
+      color: #6CDFFF;
+      font-size: 16px;
+      font-weight: bold;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      margin-bottom: 10px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid rgba(100, 200, 255, 0.3);
+      text-align: center;
+    }
+
+    #command-menu .menu-item {
+      display: flex;
+      align-items: center;
+      padding: 10px 15px;
+      color: #fff;
+      cursor: pointer;
+      border-radius: 5px;
+      margin: 2px 0;
+      transition: background 0.15s ease;
+    }
+
+    #command-menu .menu-item:hover,
+    #command-menu .menu-item.selected {
+      background: rgba(100, 200, 255, 0.3);
+    }
+
+    #command-menu .menu-item .key {
+      background: rgba(255, 255, 255, 0.2);
+      padding: 3px 8px;
+      border-radius: 3px;
+      font-size: 12px;
+      margin-right: 12px;
+      min-width: 20px;
+      text-align: center;
+    }
+
+    #command-menu .menu-item .icon {
+      margin-right: 10px;
+      font-size: 18px;
+    }
+
+    #command-menu .menu-item .name {
+      flex: 1;
+    }
+
+    #command-menu .menu-hint {
+      color: #888;
+      font-size: 11px;
+      margin-top: 10px;
+      text-align: center;
+    }
+
+    /* Quick Command Wheel */
+    #quick-wheel {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      display: none;
+      width: 300px;
+      height: 300px;
+      pointer-events: none;
+    }
+
+    #quick-wheel.visible {
+      display: block;
+    }
+
+    #quick-wheel svg {
+      width: 100%;
+      height: 100%;
+    }
+
+    #quick-wheel .segment {
+      fill: rgba(0, 0, 0, 0.7);
+      stroke: rgba(100, 200, 255, 0.5);
+      stroke-width: 2;
+      transition: fill 0.1s ease;
+    }
+
+    #quick-wheel .segment.selected {
+      fill: rgba(100, 200, 255, 0.4);
+    }
+
+    #quick-wheel .segment-label {
+      fill: #fff;
+      font-size: 11px;
+      text-anchor: middle;
+      pointer-events: none;
+    }
+
+    #quick-wheel .center-circle {
+      fill: rgba(0, 0, 0, 0.9);
+      stroke: rgba(100, 200, 255, 0.7);
+      stroke-width: 2;
+    }
+
+    #quick-wheel .center-text {
+      fill: #6CDFFF;
+      font-size: 10px;
+      text-anchor: middle;
+    }
+
+    /* Target Selection Hint */
+    #target-hint {
+      position: fixed;
+      bottom: 150px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: none;
+      padding: 12px 24px;
+      background: rgba(0, 0, 0, 0.8);
+      border: 1px solid rgba(255, 200, 0, 0.5);
+      border-radius: 5px;
+      color: #FFC800;
+      font-size: 14px;
+      text-align: center;
+    }
+
+    #target-hint.visible {
+      display: block;
+    }
+
+    #target-hint .command-name {
+      font-weight: bold;
+      margin-bottom: 5px;
+    }
+
+    #target-hint .instructions {
+      color: #ccc;
+      font-size: 12px;
+    }
+
+    /* Command Feedback */
+    #command-feedback {
+      position: fixed;
+      top: 100px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: none;
+      padding: 10px 20px;
+      background: rgba(0, 100, 0, 0.8);
+      border-radius: 5px;
+      color: #4CAF50;
+      font-size: 14px;
+      animation: feedbackFade 2s forwards;
+    }
+
+    #command-feedback.visible {
+      display: block;
+    }
+
+    @keyframes feedbackFade {
+      0% { opacity: 1; }
+      70% { opacity: 1; }
+      100% { opacity: 0; }
+    }
+
+    /* Bot Acknowledgment */
+    #bot-ack {
+      position: fixed;
+      top: 70px;
+      right: 20px;
+      display: none;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    #bot-ack.visible {
+      display: flex;
+    }
+
+    .ack-item {
+      padding: 8px 15px;
+      background: rgba(0, 0, 0, 0.7);
+      border-left: 3px solid #4CAF50;
+      border-radius: 3px;
+      color: #fff;
+      font-size: 12px;
+      animation: ackSlide 0.3s ease;
+    }
+
+    .ack-item .bot-name {
+      color: #4CAF50;
+      font-weight: bold;
+      margin-right: 8px;
+    }
+
+    @keyframes ackSlide {
+      from {
+        opacity: 0;
+        transform: translateX(20px);
+      }
+      to {
+        opacity: 1;
+        transform: translateX(0);
+      }
+    }
+  </style>
+</head>
+<body>
+  <!-- Recording Indicator -->
+  <div id="recording-indicator">
+    <svg class="mic-icon" viewBox="0 0 24 24">
+      <path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5.91-3c-.49 0-.9.36-.98.85C16.52 14.2 14.47 16 12 16s-4.52-1.8-4.93-4.15c-.08-.49-.49-.85-.98-.85-.61 0-1.09.54-1 1.14.49 3 2.89 5.35 5.91 5.78V20c0 .55.45 1 1 1s1-.45 1-1v-2.08c3.02-.43 5.42-2.78 5.91-5.78.1-.6-.39-1.14-1-1.14z"/>
+    </svg>
+    <span>Recording...</span>
+  </div>
+
+  <!-- Bot Speech Subtitle -->
+  <div id="bot-speech">
+    <span class="bot-name"></span>
+    <span class="text"></span>
+  </div>
+
+  <!-- Voice Activity Indicator -->
+  <div id="voice-activity">
+    <!-- Bars will be added dynamically -->
+  </div>
+
+  <!-- Command Menu -->
+  <div id="command-menu">
+    <div class="menu-title">Squad Commands</div>
+    <div class="menu-items">
+      <!-- Items populated dynamically -->
+    </div>
+    <div class="menu-hint">Use number keys or arrows to select • ESC to close</div>
+  </div>
+
+  <!-- Quick Command Wheel -->
+  <div id="quick-wheel">
+    <svg viewBox="0 0 300 300">
+      <!-- Background segments -->
+      <g id="wheel-segments"></g>
+      <!-- Center circle -->
+      <circle class="center-circle" cx="150" cy="150" r="40"/>
+      <text class="center-text" x="150" y="145">RELEASE</text>
+      <text class="center-text" x="150" y="160">TO SELECT</text>
+    </svg>
+  </div>
+
+  <!-- Target Selection Hint -->
+  <div id="target-hint">
+    <div class="command-name"></div>
+    <div class="instructions">Left-click to select position • Right-click to cancel</div>
+  </div>
+
+  <!-- Command Feedback -->
+  <div id="command-feedback"></div>
+
+  <!-- Bot Acknowledgments -->
+  <div id="bot-ack"></div>
+
+  <script>
+    // Audio context for playback
+    let audioContext = null;
+    let gainNode = null;
+    let pannerNode = null;
+
+    // Initialize audio context on first interaction
+    function initAudio() {
+      if (audioContext) return;
+
+      audioContext = new (window.AudioContext || window.webkitAudioContext)();
+      gainNode = audioContext.createGain();
+      pannerNode = audioContext.createStereoPanner();
+
+      gainNode.connect(pannerNode);
+      pannerNode.connect(audioContext.destination);
+    }
+
+    // Recording indicator
+    function showRecordingIndicator(show) {
+      const indicator = document.getElementById('recording-indicator');
+      if (show) {
+        indicator.classList.add('visible');
+        showVoiceActivity(true);
+      } else {
+        indicator.classList.remove('visible');
+        showVoiceActivity(false);
+      }
+    }
+
+    // Voice activity bars
+    function showVoiceActivity(show) {
+      const container = document.getElementById('voice-activity');
+
+      if (show) {
+        container.classList.add('visible');
+        // Create bars if not exist
+        if (container.children.length === 0) {
+          for (let i = 0; i < 5; i++) {
+            const bar = document.createElement('div');
+            bar.className = 'bar';
+            bar.style.height = '5px';
+            container.appendChild(bar);
+          }
+        }
+        // Animate bars
+        animateVoiceActivity();
+      } else {
+        container.classList.remove('visible');
+      }
+    }
+
+    let activityAnimation = null;
+    function animateVoiceActivity() {
+      const bars = document.querySelectorAll('#voice-activity .bar');
+
+      function animate() {
+        bars.forEach(bar => {
+          bar.style.height = (5 + Math.random() * 25) + 'px';
+        });
+        activityAnimation = requestAnimationFrame(animate);
+      }
+
+      if (activityAnimation) cancelAnimationFrame(activityAnimation);
+      animate();
+    }
+
+    // Play bot audio
+    async function playBotAudio(audioBase64, volume, pan, botName) {
+      initAudio();
+
+      try {
+        // Decode base64 audio
+        const audioData = atob(audioBase64);
+        const arrayBuffer = new ArrayBuffer(audioData.length);
+        const view = new Uint8Array(arrayBuffer);
+        for (let i = 0; i < audioData.length; i++) {
+          view[i] = audioData.charCodeAt(i);
+        }
+
+        // Decode audio
+        const audioBuffer = await audioContext.decodeAudioData(arrayBuffer);
+
+        // Create source
+        const source = audioContext.createBufferSource();
+        source.buffer = audioBuffer;
+
+        // Set volume and pan
+        gainNode.gain.value = Math.max(0, Math.min(1, volume));
+        pannerNode.pan.value = Math.max(-1, Math.min(1, pan));
+
+        // Connect and play
+        source.connect(gainNode);
+        source.start();
+
+        // Show bot speech indicator
+        showBotSpeech(botName, true);
+
+        source.onended = () => {
+          showBotSpeech(botName, false);
+        };
+
+      } catch (error) {
+        console.error('Failed to play audio:', error);
+      }
+    }
+
+    // Bot speech subtitle
+    let speechTimeout = null;
+    function showBotSpeech(botName, show, text) {
+      const container = document.getElementById('bot-speech');
+      const nameSpan = container.querySelector('.bot-name');
+      const textSpan = container.querySelector('.text');
+
+      if (speechTimeout) {
+        clearTimeout(speechTimeout);
+        speechTimeout = null;
+      }
+
+      if (show) {
+        nameSpan.textContent = botName + ':';
+        textSpan.textContent = text || '';
+        container.classList.add('visible');
+
+        // Auto-hide after duration
+        speechTimeout = setTimeout(() => {
+          container.classList.remove('visible');
+        }, 5000);
+      } else {
+        container.classList.remove('visible');
+      }
+    }
+
+    // Show subtitle text (called from Lua for text-only display)
+    function showSubtitle(botName, text, duration) {
+      showBotSpeech(botName, true, text);
+
+      if (speechTimeout) clearTimeout(speechTimeout);
+      speechTimeout = setTimeout(() => {
+        showBotSpeech('', false);
+      }, duration || 3000);
+    }
+
+    // Expose functions to WebUI bridge
+    window.showRecordingIndicator = showRecordingIndicator;
+    window.playBotAudio = playBotAudio;
+    window.showSubtitle = showSubtitle;
+
+    // Resume audio context on user interaction
+    document.addEventListener('click', () => {
+      if (audioContext && audioContext.state === 'suspended') {
+        audioContext.resume();
+      }
+    });
+
+    // =============================================
+    // Command Menu Functions
+    // =============================================
+
+    // Quick wheel commands
+    const quickWheelCommands = [
+      { id: 'follow_me', name: 'Follow', icon: '👤' },
+      { id: 'move_to', name: 'Move To', icon: '➡️' },
+      { id: 'attack', name: 'Attack', icon: '⚔️' },
+      { id: 'suppress', name: 'Suppress', icon: '🔥' },
+      { id: 'hold_position', name: 'Hold', icon: '🛑' },
+      { id: 'fall_back', name: 'Fall Back', icon: '⬅️' },
+      { id: 'defend', name: 'Defend', icon: '🛡️' },
+      { id: 'cease_fire', name: 'Cease Fire', icon: '✋' },
+    ];
+
+    let currentWheelSegment = -1;
+
+    // Initialize quick wheel SVG
+    function initQuickWheel() {
+      const segmentsGroup = document.getElementById('wheel-segments');
+      const segmentCount = quickWheelCommands.length;
+      const angleStep = (Math.PI * 2) / segmentCount;
+      const innerRadius = 50;
+      const outerRadius = 140;
+      const centerX = 150;
+      const centerY = 150;
+
+      for (let i = 0; i < segmentCount; i++) {
+        const startAngle = i * angleStep - Math.PI / 2 - angleStep / 2;
+        const endAngle = startAngle + angleStep;
+
+        // Create path for segment
+        const x1 = centerX + innerRadius * Math.cos(startAngle);
+        const y1 = centerY + innerRadius * Math.sin(startAngle);
+        const x2 = centerX + outerRadius * Math.cos(startAngle);
+        const y2 = centerY + outerRadius * Math.sin(startAngle);
+        const x3 = centerX + outerRadius * Math.cos(endAngle);
+        const y3 = centerY + outerRadius * Math.sin(endAngle);
+        const x4 = centerX + innerRadius * Math.cos(endAngle);
+        const y4 = centerY + innerRadius * Math.sin(endAngle);
+
+        const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        path.setAttribute('class', 'segment');
+        path.setAttribute('data-index', i);
+        path.setAttribute('d', `
+          M ${x1} ${y1}
+          L ${x2} ${y2}
+          A ${outerRadius} ${outerRadius} 0 0 1 ${x3} ${y3}
+          L ${x4} ${y4}
+          A ${innerRadius} ${innerRadius} 0 0 0 ${x1} ${y1}
+          Z
+        `);
+        segmentsGroup.appendChild(path);
+
+        // Add label
+        const labelAngle = startAngle + angleStep / 2;
+        const labelRadius = (innerRadius + outerRadius) / 2;
+        const labelX = centerX + labelRadius * Math.cos(labelAngle);
+        const labelY = centerY + labelRadius * Math.sin(labelAngle);
+
+        const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+        text.setAttribute('class', 'segment-label');
+        text.setAttribute('x', labelX);
+        text.setAttribute('y', labelY);
+        text.setAttribute('dy', '0.35em');
+        text.textContent = quickWheelCommands[i].name;
+        segmentsGroup.appendChild(text);
+      }
+    }
+
+    // Show/hide command menu
+    function showCommandMenu(show) {
+      const menu = document.getElementById('command-menu');
+      if (show) {
+        menu.classList.add('visible');
+      } else {
+        menu.classList.remove('visible');
+      }
+    }
+
+    // Update command menu contents
+    function updateCommandMenu(data) {
+      const container = document.querySelector('#command-menu .menu-items');
+      const title = document.querySelector('#command-menu .menu-title');
+
+      // Update title based on state
+      const titles = {
+        main: 'Squad Commands',
+        movement: 'Movement',
+        combat: 'Combat',
+        formation: 'Formation',
+        tactical: 'Tactical',
+        target: 'Select Target',
+      };
+      title.textContent = titles[data.state] || 'Commands';
+
+      // Clear and rebuild items
+      container.innerHTML = '';
+
+      data.items.forEach((item, index) => {
+        const itemEl = document.createElement('div');
+        itemEl.className = 'menu-item' + (index + 1 === data.selectedIndex ? ' selected' : '');
+        itemEl.innerHTML = `
+          <span class="key">${item.key}</span>
+          <span class="icon">${item.icon}</span>
+          <span class="name">${item.name}</span>
+        `;
+        container.appendChild(itemEl);
+      });
+    }
+
+    // Show/hide quick wheel
+    function showQuickWheel(show) {
+      const wheel = document.getElementById('quick-wheel');
+      if (show) {
+        wheel.classList.add('visible');
+        currentWheelSegment = -1;
+      } else {
+        wheel.classList.remove('visible');
+        // Clear selection
+        document.querySelectorAll('#quick-wheel .segment').forEach(seg => {
+          seg.classList.remove('selected');
+        });
+      }
+    }
+
+    // Update quick wheel selection based on angle
+    function updateQuickWheel(angle) {
+      // Convert angle to segment index
+      const segmentCount = quickWheelCommands.length;
+      const angleStep = (Math.PI * 2) / segmentCount;
+
+      // Normalize angle to 0-2PI, with 0 at top
+      let normalizedAngle = angle + Math.PI;
+      if (normalizedAngle < 0) normalizedAngle += Math.PI * 2;
+
+      const segmentIndex = Math.floor(normalizedAngle / angleStep) % segmentCount;
+
+      if (segmentIndex !== currentWheelSegment) {
+        // Update selection
+        document.querySelectorAll('#quick-wheel .segment').forEach((seg, idx) => {
+          seg.classList.toggle('selected', idx === segmentIndex);
+        });
+        currentWheelSegment = segmentIndex;
+      }
+    }
+
+    // Show target selection hint
+    function showTargetHint(commandName) {
+      const hint = document.getElementById('target-hint');
+      hint.querySelector('.command-name').textContent = commandName;
+      hint.classList.add('visible');
+    }
+
+    // Hide target selection hint
+    function hideTargetHint() {
+      const hint = document.getElementById('target-hint');
+      hint.classList.remove('visible');
+    }
+
+    // Show command feedback
+    let feedbackTimeout = null;
+    function showCommandFeedback(commandName, target) {
+      const feedback = document.getElementById('command-feedback');
+      const targetText = target === 'all' ? 'squad' : target;
+      feedback.textContent = `${commandName} → ${targetText}`;
+      feedback.classList.add('visible');
+
+      if (feedbackTimeout) clearTimeout(feedbackTimeout);
+      feedbackTimeout = setTimeout(() => {
+        feedback.classList.remove('visible');
+      }, 2000);
+    }
+
+    // Show bot acknowledgment
+    let ackTimeouts = [];
+    function showBotAck(botName, response) {
+      const container = document.getElementById('bot-ack');
+      container.classList.add('visible');
+
+      const ackItem = document.createElement('div');
+      ackItem.className = 'ack-item';
+      ackItem.innerHTML = `<span class="bot-name">${botName}:</span>${response}`;
+      container.appendChild(ackItem);
+
+      // Remove after delay
+      const timeout = setTimeout(() => {
+        ackItem.remove();
+        if (container.children.length === 0) {
+          container.classList.remove('visible');
+        }
+      }, 3000);
+      ackTimeouts.push(timeout);
+    }
+
+    // Initialize wheel on load
+    initQuickWheel();
+
+    // Expose command menu functions to WebUI bridge
+    window.showCommandMenu = showCommandMenu;
+    window.updateCommandMenu = updateCommandMenu;
+    window.showQuickWheel = showQuickWheel;
+    window.updateQuickWheel = updateQuickWheel;
+    window.showTargetHint = showTargetHint;
+    window.hideTargetHint = hideTargetHint;
+    window.showCommandFeedback = showCommandFeedback;
+    window.showBotAck = showBotAck;
+  </script>
+</body>
+</html>
