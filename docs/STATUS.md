@@ -83,3 +83,30 @@ GPU host under `~/rmfb-split/evidence/`.
   (team 2: 18.2 / 19.3 / 21.7 / 24.6 m while the leader moved 51-485 m), all orders 100% on the order, 6 orders
   `done` with all 5 members at the flag; team 1 still 42.6-66.2 m (next: halt earlier / on the median, and a
   `FunBots:BotState` sample to see why some members lag: suppression, combat or route).
+
+### Squads move together (strict `squad-ai`, 2026-12-17 night)
+
+Rule (vu-devenv `rmc_orders.py` `judge_squad_orders`): an order passes when the median member distance to the leader is
+<= 30 m in >= 80 % of its samples after catch-up; the check passes when >= 80 % of the judged orders pass and every team
+passes >= 50 %. The earlier PASS (any one order) rejudged: FAIL, 4 of 9, team 1 0 of 3.
+
+Why team 1 lagged (fun-bots `FunBots:BotState` samples, `[SquadLeaderAI] trace` lines; no member was fighting): RealityMod's
+CommanderSpawner picks a random base spawn point, and team 1 on XP1_001 has two about 210 m apart, so a squad leader
+often started 200-250 m from its squad. The gather had the members follow it (fun-bots' following needs a trail: they
+stood) and left after 20 s. Then members move at the leader's speed, so a gap only closes while it halts; the 15 s halt
+kept squads at 30-66 m. Smaller causes: trail points with no throttle recorded as SlowCrouch (followers crawled at
+0.8 m/s), and a straggler switched to follow at 30 m started an empty trail and stood behind a halted leader.
+Fix: gather at the squad's medoid (far bots routed there), pace the leader by the median (halt > 22 m, go <= 12 m or
+when it stops shrinking for 8 s), rejoin the trail at 15 m, route still followers; fun-bots (generic): real speed for
+no-throttle points, no crawling when > 10 m behind, walk up to the last trail point.
+
+Results, XP1_001 AdvanceAndSecureStd, RealityMod, 15 a side, server-check (squad-ai, debug-relay, bot-order), two
+consecutive runs: squad-ai PASS 9/9 and 9/9 (run 1 medians 9.8-20.3 m, team 1 order 8199 85 % within; run 2 medians
+8.2-17.9 m, every order 100 % within), debug-relay PASS twice (row `rmc<id>` 1 game s after the order), bot-order PASS
+twice (0.89 m, 1.46 m, ~6 s). Evidence `~/rmfb-split/evidence/final1`, `final2`.
+
+AutomaticRifleman read-back (M4A1/AK74 + Ammobag + Repairtool + 3 grenades): that is RealityMod's Rifleman kit. RealityMod's
+AutomaticRifleman (US: M249, RU: RPK74M, + Ammobag, RepairKit, smoke, bandage) has `minSquadMembersCount = 4`
+(ServerKitLimitationManager refuses it below that); the AR role is the squad's 3rd bot, which spawns while the squad
+has 3 (logged: "kit asked AutomaticRifleman, RealityMod gave Rifleman (squad of 3)"). Respawns with a full squad can get
+it. LightAntiTank (also min 4, the 4th bot) is granted. Open: ask for the role kit again once the squad is full.
