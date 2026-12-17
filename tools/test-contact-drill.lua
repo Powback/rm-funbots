@@ -64,7 +64,7 @@ local walked = {}
 g_CommanderExecutor = { RouteBot = function(_, b, t) return { { Position = t } } end,
 	CommandBot = function(_, b, tag, pts) walked[#walked + 1] = { bot = b, tag = tag, at = pts[1] and pts[1].Position } end }
 g_SquadLeaderAI, g_CommanderAI = {}, { Kits = function() return {} end }
-dofile(HERE .. '/ext/Server/SquadAI/SquadLeaderAI.lua')
+dofile(HERE .. '/ext/Server/SquadAI/legacy/SquadLeaderAI.lua')
 local ai = setmetatable({ m_Squads = {} }, SquadLeaderAI)
 local state = { Team = 1, Squad = 1, Following = {} }
 local function last(b, tag)

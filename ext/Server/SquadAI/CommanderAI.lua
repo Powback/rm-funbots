@@ -1,6 +1,3 @@
--- NOT LOADED (ext/Server/__init__.lua): moved here unchanged from fun-bots master 93ca74c, where it ran inside fun-bots'
--- Lua state and read its bots directly (g_CommanderExecutor there is fun-bots' BotCommands now). Port it onto fun-bots'
--- cross-mod API (FunBots:* events, fun-bots PluginManager.lua) before loading it.
 ---@class CommanderAI
 ---@overload fun():CommanderAI
 CommanderAI = class('CommanderAI')
@@ -19,13 +16,17 @@ CommanderAI = class('CommanderAI')
 -- Orders go through the database (RMCommander:AutoOrder -> bridge -> bot_order -> executor), so the browser
 -- shows the AI's plan like a human's; the executor hands an automatic order to the SquadLeaderAI. A human
 -- order for a team (seen as a non-auto order) silences the AI for that team for HUMAN_YIELD seconds.
+--
+-- Ported from the version inside fun-bots (SquadAI/legacy/CommanderAI.lua): squads and positions come from the
+-- engine's players (SquadAI/Bots.lua), time is game time.
 
----@type Logger
-local m_Logger = Logger('CommanderAI', true)
----@type BotManager
-local m_BotManager = require('BotManager')
----@type Utilities
-local m_Utilities = require('__shared/Utilities')
+local m_Bots = require('SquadAI/Bots')
+local m_SquadLeaderAI = require('SquadAI/SquadLeaderAI')
+local m_Logger = {
+	Write = function(_, p_Text) print('[CommanderAI] ' .. tostring(p_Text)) end,
+	Error = function(_, p_Text) print('[CommanderAI] ERROR ' .. tostring(p_Text)) end,
+}
+local m_Utilities = { GetTime = function() return m_Bots:Now() end }
 
 local PLAN_INTERVAL = 8.0     -- seconds between plans
 local HUMAN_YIELD = 150.0     -- seconds the AI stays out of a team after a human order
@@ -35,6 +36,10 @@ local FOB_BEHIND = 140.0      -- metres behind the attacked flag (towards the de
 local FOB_MIN_SQUADS = 4      -- squads needed before one runs logistics
 local ARMOUR_MIN_SQUADS = 3   -- squads needed before one becomes an armour crew
 local ARMOUR_SQUADS = 2       -- armour crews per team at most (one key each: the IFV and the tank)
+-- HACK: the squad leader AI's vehicle crews are not ported onto fun-bots' cross-mod API yet (docs/STATUS.md), so a
+-- squad given a vehicle key would only walk. Real fix: port the crews (fun-bots needs enter/drive commands), then
+-- set this true again.
+local ARMOUR_CREWS = false
 
 function CommanderAI:__init()
 	self.m_State = nil
@@ -91,12 +96,10 @@ function CommanderAI:OnSquadReport(p_Team, p_Squad, p_Kind, p_Text, p_X, p_Y, p_
 		local s_PlanTeam, s_PlanSquad = l_Key:match('^(%d+):(%d+)$')
 		s_PlanTeam, s_PlanSquad = tonumber(s_PlanTeam), tonumber(s_PlanSquad)
 		if s_PlanTeam == s_Team and s_PlanSquad ~= s_Squad and l_Plan.kind == 'defend' and (self.m_Support[l_Key] or 0) < s_Now then
-			local s_Leader = nil
-			for _, l_Bot in ipairs(m_BotManager:GetBots(s_Team)) do
-				if l_Bot.m_Player and l_Bot.m_Player.squadId == s_PlanSquad and l_Bot.m_Player.soldier ~= nil then s_Leader = l_Bot break end
-			end
+			local _, s_Alive = m_Bots:Members(s_Team, s_PlanSquad)
+			local s_Leader = s_Alive[1]
 			if s_Leader ~= nil then
-				local s_Pos = s_Leader.m_Player.soldier.worldTransform.trans
+				local s_Pos = s_Leader.soldier.worldTransform.trans
 				local s_D = math.sqrt((s_Pos.x - p_X) ^ 2 + (s_Pos.z - p_Z) ^ 2)
 				if s_D < s_BestDistance then s_Best, s_BestDistance = l_Key, s_D end
 			end
@@ -161,13 +164,7 @@ local function _Targets(p_Team, p_Lane)
 end
 
 local function _Squads(p_Team)
-	local s_Ids, s_Seen = {}, {}
-	for _, l_Bot in ipairs(m_BotManager:GetBots(p_Team)) do
-		local s_Squad = l_Bot.m_Player and l_Bot.m_Player.squadId or 0
-		if s_Squad > 0 and not s_Seen[s_Squad] then s_Seen[s_Squad] = true; s_Ids[#s_Ids + 1] = s_Squad end
-	end
-	table.sort(s_Ids)
-	return s_Ids
+	return m_Bots:Squads(p_Team)
 end
 
 local function _Base(p_State, p_Team)
@@ -232,7 +229,7 @@ end
 
 function CommanderAI:_Assign(p_Team, p_Squad, p_Kind, p_X, p_Y, p_Z, p_Ref, p_Now, p_Armour)
 	-- a squad with a human squad leader takes that human's orders (SL markers), not the AI's
-	if g_SquadLeaderAI ~= nil and g_SquadLeaderAI.IsHumanLed ~= nil and g_SquadLeaderAI:IsHumanLed(p_Team, p_Squad) then return end
+	if m_SquadLeaderAI:IsHumanLed(p_Team, p_Squad) then return end
 	local s_Key = p_Team .. ':' .. p_Squad
 	local s_Old = self.m_Plan[s_Key]
 	if s_Old ~= nil and s_Old.kind == p_Kind and math.abs(s_Old.x - p_X) < 3 and math.abs(s_Old.z - p_Z) < 3
@@ -241,9 +238,7 @@ function CommanderAI:_Assign(p_Team, p_Squad, p_Kind, p_X, p_Y, p_Z, p_Ref, p_No
 	end
 	self.m_Plan[s_Key] = { kind = p_Kind, x = p_X, y = p_Y, z = p_Z, ref = p_Ref, at = p_Now, armour = p_Armour }
 	-- the squad leader AI gets it at once; the database copy (for the browser and the status flow) follows
-	if g_SquadLeaderAI ~= nil then
-		g_SquadLeaderAI:SetObjective(p_Team, p_Squad, { kind = p_Kind, x = p_X, y = p_Y, z = p_Z, ref = p_Ref, armour = p_Armour })
-	end
+	m_SquadLeaderAI:SetObjective(p_Team, p_Squad, { kind = p_Kind, x = p_X, y = p_Y, z = p_Z, ref = p_Ref, armour = p_Armour })
 	Events:Dispatch('RMCommander:AutoOrder', {
 		team = p_Team, targetKind = 'squad', targetId = p_Squad,
 		kind = (p_Kind == 'fob') and 'defend' or p_Kind, x = p_X, y = p_Y, z = p_Z,
@@ -285,7 +280,7 @@ function CommanderAI:_PlanTeam(p_Team, p_Now)
 	end
 
 	-- armour crews: the last squads take the team's keys (tanks first) and attack mounted
-	local s_Armour = CommanderAI._ArmourPlan(_Keys(s_State, p_Team), s_Squads, s_Logistics == 1 and s_Squads[s_Count] or nil)
+	local s_Armour = ARMOUR_CREWS and CommanderAI._ArmourPlan(_Keys(s_State, p_Team), s_Squads, s_Logistics == 1 and s_Squads[s_Count] or nil) or {}
 	local s_Index = 0
 	for _, l_Squad in ipairs(s_Squads) do
 		s_Index = s_Index + 1

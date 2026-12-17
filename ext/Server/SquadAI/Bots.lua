@@ -1,0 +1,195 @@
+-- Bots: what SquadAI needs to know about fun-bots' bots and how it moves them, all through the engine (players,
+-- soldiers: every mod's Lua state sees them) and fun-bots' cross-mod API (FunBots:Command, listed at the top of
+-- fun-bots' ext/Server/PluginManager.lua). Nothing here reads fun-bots' internal bot state.
+--
+--   Bots:Now()                      game seconds (summed UpdateManager deltaTime), not wall time
+--   Bots:IsBot(player)              fun-bots' bots are players without an online id
+--   Bots:Members(team, squad)       the squad's bots (all, alive), sorted by player id
+--   Bots:Walk / Form / Follow / Hold / Release(state, player, ...)   one FunBots:Command for one bot
+--   Bots:Status(id)                 the last FunBots:CommandStatus of a command sent from here
+--   Bots:State(player)              fun-bots' last FunBots:BotState row for the bot (state, how it moves, speed, whom
+--                                   it shoots at, ...: fields in fun-bots' BotStatePublisher), or nil
+--
+-- Command ids are strings 'sq<orderId>.<n>': CommanderExecutor maps them back to rm-commander's order (orderId 0 =
+-- none), so the browser shows which order a bot works on while the squad leader AI moves it.
+
+local Bots = class('SquadBots')
+
+local STATE_EVERY = 1.0   -- game s between fun-bots' BotState samples
+local STATE_RENEW = 10.0  -- game s between two asks (fun-bots stops 30 s after the last one)
+
+function Bots:__init()
+	self.m_Now = 0.0
+	self.m_Seq = 0
+	self.m_Status = {} -- command id -> { Status, Note, At }
+	self.m_State = {}  -- player id -> fun-bots' last BotState row (+ At)
+	self.m_StateAsked = -1000.0
+	Events:Subscribe('UpdateManager:Update', self, function(p_Self, p_DeltaTime, p_Pass)
+		if p_Pass ~= UpdatePass.UpdatePass_PostFrame then return end
+		p_Self.m_Now = p_Self.m_Now + p_DeltaTime
+		-- fun-bots' per-bot state sample, once a game second (its lease ends 30 s after the last ask)
+		if p_Self.m_Now - p_Self.m_StateAsked > STATE_RENEW then
+			p_Self.m_StateAsked = p_Self.m_Now
+			Events:Dispatch('FunBots:BotStateMode', STATE_EVERY)
+		end
+	end)
+	Events:Subscribe('FunBots:CommandStatus', self, self.OnCommandStatus)
+	Events:Subscribe('FunBots:BotState', self, self.OnBotState)
+	Events:Subscribe('FunBots:Ready', self, function(p_Self) p_Self.m_StateAsked = -1000.0 end)
+	Events:Subscribe('Level:Destroy', self, function(p_Self) p_Self.m_Status = {}; p_Self.m_State = {} end)
+end
+
+function Bots:OnBotState(p_Rows)
+	if type(p_Rows) ~= 'table' then return end
+	for _, l_Row in ipairs(p_Rows) do
+		if type(l_Row) == 'table' and l_Row.p ~= nil then
+			l_Row.At = self.m_Now
+			self.m_State[self:Int(l_Row.p)] = l_Row
+		end
+	end
+end
+
+---fun-bots' last state row for a bot (no older than 5 game s), or nil.
+function Bots:State(p_Player)
+	local s_Row = p_Player and self.m_State[p_Player.id]
+	if s_Row == nil or self.m_Now - s_Row.At > 5.0 then return nil end
+	return s_Row
+end
+
+function Bots:Now()
+	return self.m_Now
+end
+
+---@param p_Player Player|nil
+function Bots:IsBot(p_Player)
+	return p_Player ~= nil and p_Player.onlineId == 0
+end
+
+---Ids cross mod boundaries as floats (3.0): integers again.
+function Bots:Int(p_Value)
+	local s_Number = tonumber(p_Value) or 0
+	return math.tointeger(s_Number) or math.floor(s_Number)
+end
+
+function Bots:Alive(p_Player)
+	return p_Player ~= nil and p_Player.soldier ~= nil and p_Player.soldier.isAlive
+end
+
+function Bots:Pos(p_Player)
+	local s_Soldier = p_Player and p_Player.soldier
+	return s_Soldier and s_Soldier.worldTransform.trans or nil
+end
+
+---Distance on the map (x/z): an objective's height is a flag's, the squad stands on whatever floor is there.
+function Bots:Flat(p_A, p_B)
+	return math.sqrt((p_A.x - p_B.x) ^ 2 + (p_A.z - p_B.z) ^ 2)
+end
+
+---The squad's bots: all of them and the alive ones, sorted by player id.
+---@return Player[], Player[]
+function Bots:Members(p_Team, p_Squad)
+	local s_All, s_Alive = {}, {}
+	for _, l_Player in pairs(PlayerManager:GetPlayersBySquad(p_Team, p_Squad)) do
+		if self:IsBot(l_Player) then
+			s_All[#s_All + 1] = l_Player
+			if self:Alive(l_Player) then s_Alive[#s_Alive + 1] = l_Player end
+		end
+	end
+	table.sort(s_All, function(a, b) return a.id < b.id end)
+	table.sort(s_Alive, function(a, b) return a.id < b.id end)
+	return s_All, s_Alive
+end
+
+---The squads of a team that have at least one bot, sorted.
+function Bots:Squads(p_Team)
+	local s_Ids, s_Seen = {}, {}
+	for _, l_Player in pairs(PlayerManager:GetPlayersByTeam(p_Team)) do
+		if self:IsBot(l_Player) and l_Player.squadId > 0 and not s_Seen[l_Player.squadId] then
+			s_Seen[l_Player.squadId] = true
+			s_Ids[#s_Ids + 1] = l_Player.squadId
+		end
+	end
+	table.sort(s_Ids)
+	return s_Ids
+end
+
+function Bots:EnemyNear(p_Team, p_Position, p_Range)
+	local s_Best, s_BestDistance = nil, p_Range
+	for _, l_Player in pairs(PlayerManager:GetPlayers()) do
+		if l_Player.teamId ~= p_Team and l_Player.teamId ~= 0 and self:Alive(l_Player) then
+			local s_D = l_Player.soldier.worldTransform.trans:Distance(p_Position)
+			if s_D <= s_BestDistance then s_Best, s_BestDistance = l_Player, s_D end
+		end
+	end
+	return s_Best, s_BestDistance
+end
+
+-- ─── commands ───────────────────────────────────────────────────────────────
+
+---Send one FunBots:Command for one bot and remember it as the bot's current command in p_State.Cmd.
+function Bots:_Send(p_State, p_Player, p_Kind, p_Target, p_Extra)
+	self.m_Seq = self.m_Seq + 1
+	local s_Id = string.format('sq%d.%d', self:Int(p_State.OrderId or 0), self.m_Seq)
+	local s_Command = { id = s_Id, team = p_State.Team, targetKind = 'unit', targetId = p_Player.id, kind = p_Kind, quiet = true }
+	if p_Target ~= nil then s_Command.x, s_Command.y, s_Command.z = p_Target.x, p_Target.y, p_Target.z end
+	for l_Key, l_Value in pairs(p_Extra or {}) do s_Command[l_Key] = l_Value end
+	p_State.Cmd[p_Player.id] = { Id = s_Id, Kind = p_Kind, Target = p_Target, At = self.m_Now, Leader = s_Command.leader,
+		Direct = s_Command.direct }
+	Events:Dispatch('FunBots:Command', s_Command)
+	return s_Id
+end
+
+---Route a bot over the nav-mesh to p_Target (fun-bots routes, reroutes around stuck connections and holds there).
+function Bots:Walk(p_State, p_Player, p_Target)
+	return self:_Send(p_State, p_Player, 'move', p_Target)
+end
+
+---Straight to a point a few metres away (a formation slot): no route.
+function Bots:Form(p_State, p_Player, p_Target)
+	return self:_Send(p_State, p_Player, 'move', p_Target, { direct = true })
+end
+
+---Follow p_Leader on its trail (fun-bots' own following). Sent once per leader.
+function Bots:Follow(p_State, p_Player, p_Leader)
+	local s_Cmd = p_State.Cmd[p_Player.id]
+	if s_Cmd ~= nil and s_Cmd.Kind == 'follow' and s_Cmd.Leader == p_Leader.id then return end
+	return self:_Send(p_State, p_Player, 'follow', nil, { leader = p_Leader.id })
+end
+
+---Hold where it stands. Sent once until another command.
+function Bots:Hold(p_State, p_Player)
+	local s_Cmd = p_State.Cmd[p_Player.id]
+	if s_Cmd ~= nil and s_Cmd.Kind == 'hold' then return end
+	return self:_Send(p_State, p_Player, 'hold')
+end
+
+---Back to fun-bots' own AI.
+function Bots:Release(p_State, p_Player)
+	if p_State.Cmd[p_Player.id] == nil then return end
+	self:_Send(p_State, p_Player, 'release')
+	p_State.Cmd[p_Player.id] = nil
+end
+
+function Bots:OnCommandStatus(p_Id, p_Status, p_Note)
+	if type(p_Id) ~= 'string' or p_Id:sub(1, 2) ~= 'sq' then return end
+	self.m_Status[p_Id] = { Status = p_Status, Note = p_Note, At = self.m_Now }
+end
+
+---The last status of a command sent from here: 'executing' | 'done' | 'failed', or nil (none yet).
+function Bots:Status(p_Id)
+	local s_Status = p_Id and self.m_Status[p_Id]
+	return s_Status and s_Status.Status or nil, s_Status and s_Status.Note or nil
+end
+
+---Forget statuses older than p_Age game seconds (called now and then).
+function Bots:Prune(p_Age)
+	for l_Id, l_Status in pairs(self.m_Status) do
+		if self.m_Now - l_Status.At > p_Age then self.m_Status[l_Id] = nil end
+	end
+end
+
+if g_SquadBots == nil then
+	g_SquadBots = Bots()
+end
+
+return g_SquadBots

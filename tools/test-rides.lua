@@ -50,7 +50,7 @@ local nav = {
 }
 package.preload['NavZones'] = function() return nav end
 g_CommanderExecutor, g_SquadLeaderAI = {}, {} -- skip the constructors
-dofile(HERE .. '/ext/Server/SquadAI/SquadLeaderAI.lua')
+dofile(HERE .. '/ext/Server/SquadAI/legacy/SquadLeaderAI.lua')
 
 -- transport names: RealityMod's transports yes, armour and air no
 local isT = SquadLeaderAI._IsTransportName

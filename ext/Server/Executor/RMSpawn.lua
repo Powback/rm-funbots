@@ -14,6 +14,8 @@
 
 local LOG = '[CommanderExecutor] '
 
+local m_SquadLeaderAI = require('SquadAI/SquadLeaderAI')
+
 -- set false to let fun-bots spawn the bots even while RealityMod runs
 local SPAWN_THROUGH_REALITYMOD = true
 -- seconds a lease holds without the next RMState (RM sends one a second)
@@ -26,6 +28,7 @@ local RMSpawn = class('RMSpawn')
 
 function RMSpawn:__init()
 	self.m_Kits = {}
+	self.m_Asked = {} -- playerId -> the kit asked for at its last spawn (its squad role)
 	self.m_Logged = {}
 	self.m_Refusals = {}
 
@@ -49,13 +52,32 @@ function RMSpawn:OnRMState(p_State)
 end
 
 function RMSpawn:OnSpawnRequested(p_PlayerId, p_TeamId, p_SquadId)
-	-- no kit: RealityMod picks one and applies its kit limits (a squad role per bot comes back with SquadAI/)
-	Events:Dispatch('RMCommander:SpawnBot', p_PlayerId, nil)
+	-- the kit is the bot's role in its squad (SquadLeaderAI); RealityMod applies its kit limits to it
+	local s_Kit = m_SquadLeaderAI:KitFor(p_PlayerId, p_TeamId, p_SquadId)
+	self.m_Asked[math.tointeger(tonumber(p_PlayerId) or -1) or -1] = s_Kit
+	Events:Dispatch('RMCommander:SpawnBot', p_PlayerId, s_Kit)
 end
 
 function RMSpawn:OnSpawnBotResult(p_PlayerId, p_Ok, p_Text)
 	Events:Dispatch('FunBots:SpawnResult', p_PlayerId, p_Ok == true, p_Text)
-	if p_Ok then return end
+	if p_Ok then
+		-- RealityMod answers '<kit it gave> at <spawn point>'. Its kit rules may refuse the role's kit and keep the
+		-- default (Rifleman): e.g. AutomaticRifleman and LightAntiTank need >= 4 players in the squad. One line per
+		-- asked -> given pair and squad size, so the read-back below is explained.
+		local s_Id = math.tointeger(tonumber(p_PlayerId) or -1) or -1
+		local s_Asked = self.m_Asked[s_Id]
+		local s_Given = tostring(p_Text or ''):match('^(%S+) at ')
+		if s_Asked ~= nil and s_Given ~= nil and s_Given ~= s_Asked then
+			local s_Player = PlayerManager:GetPlayerById(s_Id)
+			local s_Count = s_Player and #PlayerManager:GetPlayersBySquad(s_Player.teamId, s_Player.squadId) or -1
+			local s_Key = s_Asked .. '>' .. s_Given .. '/' .. s_Count
+			if not self.m_Logged[s_Key] then
+				self.m_Logged[s_Key] = true
+				print(LOG .. string.format('kit asked %s, RealityMod gave %s (squad of %d)', s_Asked, s_Given, s_Count))
+			end
+		end
+		return
+	end
 	-- one log line per distinct refusal reason, not one per bot per retry
 	local s_Text = tostring(p_Text)
 	if self.m_Refusals[s_Text] then return end
@@ -64,12 +86,14 @@ function RMSpawn:OnSpawnBotResult(p_PlayerId, p_Ok, p_Text)
 end
 
 function RMSpawn:OnBotLoadout(p_PlayerId, p_Summary)
-	local s_Kit = self.m_Kits[p_PlayerId] or self.m_Kits[tostring(p_PlayerId)] or '?'
+	-- the kit asked for (RealityMod's own kit name reaches RMState only a second later)
+	local s_Kit = self.m_Asked[math.tointeger(tonumber(p_PlayerId) or -1) or -1] or self.m_Kits[p_PlayerId]
+		or self.m_Kits[tostring(p_PlayerId)] or '?'
 	-- one line per distinct loadout (kits differ), not one per spawn
 	local s_Key = tostring(s_Kit) .. ' | ' .. tostring(p_Summary)
 	if self.m_Logged[s_Key] then return end
 	self.m_Logged[s_Key] = true
-	print(LOG .. 'weapons read from a RealityMod soldier (' .. tostring(s_Kit) .. '): ' .. tostring(p_Summary))
+	print(LOG .. 'weapons read from a RealityMod soldier (kit asked: ' .. tostring(s_Kit) .. '): ' .. tostring(p_Summary))
 end
 
 return RMSpawn()

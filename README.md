@@ -11,20 +11,15 @@ state, so this mod reaches fun-bots only through fun-bots' cross-mod API: Events
 of fun-bots' `ext/Server/PluginManager.lua` (it cannot `require('PluginManager')`; the Aug 2026 design below assumed it
 could, and never ran).
 
-Loaded (`ext/Server/__init__.lua`):
-
-| | |
-|---|---|
-| `Executor/CommanderExecutor.lua` | rm-commander's orders (`RMCommander:Order`/`OrderCancel` -> `OrderStatus`/`UnitOrder`) carried out as fun-bots commands (`FunBots:Command`). rm-commander's events are unchanged. |
-| `Executor/RMSpawn.lua` | while RealityMod publishes `RMCommander:RMState`, bots spawn through RM (`FunBots:SpawnExternally` lease, `RMCommander:SpawnBot`); RM's gadget asset names go to fun-bots' weapon read-back (`FunBots:WeaponAliases`) |
-| `Executor/BotDebugRelay.lua` | rm-commander's bot debug view (`RMCommander:BotDebugMode`/`BotDebug` <-> `FunBots:DebugMode`/`BotDebug`) |
-
-Not loaded yet (follow-up: port onto the cross-mod API): `SquadAI/SquadLeaderAI.lua` and `SquadAI/CommanderAI.lua`
-(the RM squad doctrine and AI commander, moved out of fun-bots; offline tests `tools/test-*.lua`, run with a Lua 5.4),
-and the first design (`RMFunBotsServer.lua`, `Core/`, `Adapters/`, `AI/`, `Commands/`, `Voice/`, `ext/Client`).
+Loaded (`ext/Server/__init__.lua`): the squad leader AI and AI commander (`SquadAI/`, on the cross-mod API), the
+executor of rm-commander's orders, spawning through RealityMod with squad-role kits, and the debug relay
+(`Executor/`). Not ported yet: vehicles, the contact drill, the AT hunt (`SquadAI/legacy/`). The first design
+(`RMFunBotsServer.lua`, `Core/`, `Adapters/`, `AI/`, `Commands/`, `Voice/`, `ext/Client`) is not loaded. Details,
+checks and the order to bring the rest up: `docs/STATUS.md`.
 
 Works without RealityMod (fun-bots then spawns the bots itself). Test loop: vu-devenv, `--mods commander` (fun-bots +
-rm-funbots + rm-commander), rm-commander's bot-order check (`contrib/devenv/rm-commander/README.md` there).
+rm-funbots + rm-commander), rm-commander's bot-order check, and with RealityMod staged the `squad-ai` and
+`debug-relay` checks (`contrib/devenv/rm-commander/README.md` there).
 
 ## Features
 

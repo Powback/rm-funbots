@@ -29,8 +29,8 @@ package.preload['PluginManager'] = function() return { AddHook = function() end,
 package.preload['Vehicles'] = function() return { GetVehicleByEntity = function() return nil end, GetVehicleNameOfEntity = function(_, e) return e.name end } end
 package.preload['NavZones'] = function() return {} end
 g_CommanderExecutor, g_SquadLeaderAI, g_CommanderAI = {}, {}, {}
-dofile(HERE .. '/ext/Server/SquadAI/SquadLeaderAI.lua')
-dofile(HERE .. '/ext/Server/SquadAI/CommanderAI.lua')
+dofile(HERE .. '/ext/Server/SquadAI/legacy/SquadLeaderAI.lua')
+dofile(HERE .. '/ext/Server/SquadAI/legacy/CommanderAI.lua')
 
 -- ─── the commander's key plan ───
 local plan = CommanderAI._ArmourPlan
