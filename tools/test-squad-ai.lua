@@ -1,6 +1,8 @@
 -- Deterministic test for the loaded SquadAI (SquadAI/Bots, SquadLeaderAI, CommanderAI) and the executor's hand-off,
 -- against a fake engine: every move goes out as a FunBots:Command, nothing reads fun-bots' internals.
---   gather -> members follow the leader; move -> the leader routed to the objective, members on its trail, the leader halts for a squad behind;
+--   gather -> near members follow the leader, far ones are routed to where the squad meets (a leader spawned 200 m
+--   from its squad goes to the squad); move -> the leader routed to the objective, members on its trail, the leader
+--   paces the squad by the median member distance (halts, walks on when they closed in or stopped closing in);
 --   engage -> posts around the objective, 'done' reported on the order; kits by squad role; an automatic order from
 --   the database goes to the squad leader AI, a human order takes the squad away; a squad command tagged sq<order>
 --   reports the bot as working on that order; CommanderAI plans attack + defend from RealityMod's state.
@@ -75,19 +77,23 @@ local p3 = player(3, 1, 1, 40, 0, true)
 SL:SetObjective(1, 1, { kind = 'attack', x = 200, y = 0, z = 0, ref = 'B', orderId = 7 })
 tick(1)
 local follows = commands(function(c) return c.kind == 'follow' end)
-check(#follows == 2 and follows[1].leader == 1 and follows[1].targetKind == 'unit', 'gather: members follow the leader')
-check(#commands(function(c) return c.kind == 'hold' and c.targetId == 1 end) == 1, 'gather: the leader holds')
+check(#follows == 1 and follows[1].leader == 1 and follows[1].targetId == 2 and follows[1].targetKind == 'unit', 'gather: a near member follows the leader')
+local gatherRoute = commands(function(c) return c.kind == 'move' and c.targetId == 3 end)
+check(#gatherRoute == 1 and gatherRoute[1].x == 3 and gatherRoute[1].z == 3, 'gather: a member 40 m away is routed to where the squad meets')
+check(#commands(function(c) return c.kind == 'hold' and c.targetId == 1 end) == 1, 'gather: the leader (where the squad is) holds')
 check(follows[1].id:match('^sq7%.') ~= nil and follows[1].quiet, 'commands carry the order id and are quiet')
 tick(1)
-check(#commands(function(c) return c.kind == 'follow' end) == 2, 'follow is sent once')
+check(#commands(function(c) return c.kind == 'follow' end) == 1, 'follow is sent once')
 
--- together: moving out
+-- the far member arrived: it follows too, the squad is together and moves out
 p3.soldier.worldTransform.trans = V(5, 0, -4)
 sent = {}
 tick(3)
+check(#commands(function(c) return c.kind == 'follow' and c.targetId == 3 end) == 1, 'gather: an arrived member follows the leader')
 local leaderMove = commands(function(c) return c.kind == 'move' and c.targetId == 1 end)
 check(#leaderMove == 1 and leaderMove[1].x == 200 and not leaderMove[1].direct, 'move: the leader is routed to the objective')
-check(#commands(function(c) return c.targetId ~= 1 end) == 0, 'move: members close by stay on the leader\'s trail (follow sent once)')
+check(#commands(function(c) return c.targetId ~= 1 and c.kind ~= 'follow' end) == 0 and #commands(function(c) return c.targetId == 2 end) == 0,
+	'move: members close by stay on the leader\'s trail (follow sent once)')
 local found
 for _, e in ipairs(sent) do if e.name == 'RMCommander:OrderStatus' and e.args[1] == 7 and e.args[2] == 'executing' then found = true end end
 check(found, 'move: executing reported on the order')
@@ -97,7 +103,7 @@ sent = {}
 tick(0.6)
 check(#commands(function(c) return c.kind == 'move' and c.targetId == 1 end) == 1, 'move: a finished leader route is renewed')
 
--- most of the squad fell behind: the leader halts for it, the far member is routed to the leader
+-- the squad fell behind (median member distance over PACE_HALT): the leader halts, far members are routed to it
 p1.soldier.worldTransform.trans = V(80, 0, 0)
 sent = {}
 tick(1)
@@ -112,6 +118,21 @@ tick(1)
 check(#commands(function(c) return c.kind == 'follow' end) == 2, 'move: caught-up members follow the trail again')
 check(#commands(function(c) return c.kind == 'move' and c.targetId == 1 end) == 1, 'move: the leader walks on after the halt')
 
+-- a squad that stops closing in (stuck, fighting): the leader walks on after PACE_STALL s and does not halt again at once
+p1.soldier.worldTransform.trans = V(120, 0, 0)
+sent = {}
+tick(1)
+check(#commands(function(c) return c.kind == 'hold' and c.targetId == 1 end) == 1, 'pace: halts for a squad 45 m behind')
+sent = {}
+tick(9)
+check(#commands(function(c) return c.kind == 'move' and c.targetId == 1 end) == 1, 'pace: walks on when the squad stopped closing in')
+sent = {}
+tick(3)
+check(#commands(function(c) return c.kind == 'hold' and c.targetId == 1 end) == 0, 'pace: no new halt during the cooldown')
+p2.soldier.worldTransform.trans = V(117, 0, 3)
+p3.soldier.worldTransform.trans = V(114, 0, -3)
+tick(1)
+
 -- at the objective: posts and done
 p1.soldier.worldTransform.trans = V(196, 0, 0)
 sent = {}
@@ -122,6 +143,23 @@ for _, c in ipairs(posts) do check(math.abs(math.sqrt((c.x - 200) ^ 2 + c.z ^ 2)
 found = nil
 for _, e in ipairs(sent) do if e.name == 'RMCommander:OrderStatus' and e.args[1] == 7 and e.args[2] == 'done' then found = true end end
 check(found, 'engage: done reported on the order')
+
+-- a leader that spawned 200 m from its squad: it goes to the squad, the squad does not wait for it
+local q1 = player(31, 2, 4, 200, 0, true, true)
+local q2 = player(32, 2, 4, 0, 0, true)
+local q3 = player(33, 2, 4, 4, 2, true)
+local q4 = player(34, 2, 4, -3, 3, true)
+SL:SetObjective(2, 4, { kind = 'attack', x = -300, y = 0, z = 0, ref = 'A', orderId = 21 })
+sent = {}
+tick(1)
+local toSquad = commands(function(c) return c.kind == 'move' and c.targetId == 31 end)
+check(#toSquad == 1 and math.abs(toSquad[1].x) <= 5 and math.abs(toSquad[1].z) <= 5, 'gather: a leader far from its squad is routed to it')
+check(#commands(function(c) return c.kind == 'hold' and (c.targetId == 32 or c.targetId == 33 or c.targetId == 34) end) == 3, 'gather: the squad holds where it is')
+q1.soldier.worldTransform.trans = V(2, 0, 1)
+sent = {}
+tick(2)
+check(#commands(function(c) return c.kind == 'move' and c.targetId == 31 and c.x == -300 end) == 1, 'gather: together, the leader leads to the objective')
+for _, q in ipairs({ q1, q2, q3, q4 }) do q.squadId = 0 end
 
 -- kits by role
 check(SL:KitFor(1, 1, 1) == 'SquadLeader' and SL:KitFor(2, 1, 1) == 'Medic' and SL:KitFor(3, 1, 1) == 'AutomaticRifleman', 'kits by squad role')

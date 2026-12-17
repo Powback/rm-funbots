@@ -7,10 +7,13 @@ SquadLeaderAI = class('SquadLeaderAI')
 -- inside fun-bots (SquadAI/legacy/SquadLeaderAI.lua, not loaded) onto fun-bots' cross-mod API: positions, health,
 -- squads and kits come from the engine and RealityMod, movement goes out as FunBots:Command (SquadAI/Bots.lua).
 --
---   gather   the members follow the leader (fun-bots' following) until the squad is together, then it moves out
+--   gather   the squad meets where most of it stands (the member closest to all the others: RealityMod may spawn a
+--            squad over several base spawn points 200 m apart); far bots are routed there, near ones follow the
+--            leader, until the squad is together, then it moves out
 --   move     the leader walks the mesh route to the objective; the members follow on its trail (or keep a wedge:
---            MOVE_FORMATION); a straggler is routed back to the leader; with most of the squad behind, the leader
---            halts for it (CATCHUP_*)
+--            MOVE_FORMATION); a straggler is routed back to the leader; the leader paces the squad by the MEDIAN
+--            member distance: it halts above PACE_HALT m and walks on at PACE_GO m, or when the squad stops
+--            closing in (PACE_STALL: a stuck or fighting squad still gets there)
 --   engage   at the objective: the members take posts around it (attack: inside the flag radius, defend: a loose
 --            ring), the leader holds the middle; 'fob': the leader drops the crates and places the FOB
 --   hold     everybody holds (PreGame in main, after the round)
@@ -36,8 +39,9 @@ local ARRIVE = 8.0             -- metres: the leader is at the objective
 local SPREAD_ATTACK = 9.0      -- metres: members around an attacked flag
 local SPREAD_DEFEND = 16.0     -- metres: members around a defended point
 local GATHER_RANGE = 25.0      -- metres: the squad counts as together
-local GATHER_WAIT = 20.0       -- seconds the leader waits for stragglers at most
-local REGROUP_SPREAD = 60.0    -- metres: a member farther than this from the leader is routed back to it
+local GATHER_WAIT = 20.0       -- seconds of gathering after which a squad with its median member within GATHER_RANGE goes
+local GATHER_MAX = 90.0        -- seconds of gathering at most (then it goes anyway)
+local REGROUP_SPREAD = 45.0    -- metres: a member farther than this from the leader is routed back to it
 local LEADER_REISSUE = 20.0    -- seconds between fresh routes for the leader on the move
 local LEADER_FAILS = 3         -- routes in a row that fail before the squad reports the objective failed
 local REPLAN_MEMBERS = 15.0    -- seconds between checks of the members' posts at the objective
@@ -51,10 +55,16 @@ local STRAGGLER_EVERY = 12.0   -- seconds between routes for a straggler
 -- every FORMATION_EVERY s. Measured live (XP1_001 AAS, 3 squads of 5 a side, docs/STATUS.md): the wedge let the
 -- members fall 60-90 m behind (median) on a 400-500 m move; the trail keeps them together.
 local MOVE_FORMATION = 'follow'
-local FOLLOW_RANGE = 30.0      -- metres: a straggler routed to the leader follows its trail again from here
-local CATCHUP_SPREAD = 40.0    -- metres: a member this far from the leader on the move is behind
-local CATCHUP_WAIT = 15.0      -- seconds the leader halts at most while most of the squad is behind
-local CATCHUP_COOLDOWN = 20.0  -- seconds the leader walks on after a halt before it may halt again
+local FOLLOW_RANGE = 30.0      -- metres: in the gather, a member this close follows the leader (farther: routed)
+local REJOIN_RANGE = 15.0      -- metres: a straggler routed to the leader follows its trail again from here (a new
+                               -- follow starts an empty trail: from 30 m a member of a halted leader stood and waited)
+-- Pacing. The members move at the leader's speed (its trail, sprint), so a gap never closes while it walks: it closes
+-- only while the leader halts. Measured live (XP1_001 AAS, 15 a side): a halt of at most 15 s once most members were
+-- 40 m behind left squads at a 30-66 m median for whole moves; the median is what the squad looks like.
+local PACE_HALT = 22.0         -- metres: median member distance to the leader above which it halts
+local PACE_GO = 12.0           -- metres: ... and at or below which it walks on
+local PACE_STALL = 8.0         -- seconds without the median getting 2 m smaller: walk on anyway (stuck, fighting)
+local PACE_COOLDOWN = 10.0     -- seconds the leader walks after a stalled halt before it may halt again
 local RALLY_COOLDOWN = 150.0   -- RealityMod's rallyPointCooldownTimer
 local RALLY_ENEMY_RANGE = 55.0 -- RM refuses with an enemy within 50 m
 local CARE_RANGE = 2.2         -- metres: stand at the mate for revive / heal / ammo
@@ -65,6 +75,7 @@ local CONTACT_RANGE = 90.0     -- metres from the leader: an enemy this close is
 local CONTACT_NEAR_OBJECTIVE = 70.0 -- metres: this close to the objective the fight is the objective
 local CONTACT_COOLDOWN = 40.0  -- seconds between two contact reports of one squad
 local STATUS_EVERY = 30.0      -- seconds between the per-squad log lines
+local TRACE_EVERY = 5.0        -- seconds between the per-member trace lines of a moving squad (fun-bots' BotState)
 
 local KIT_ROLES = { 'Medic', 'AutomaticRifleman', 'LightAntiTank', 'Rifleman', 'Rifleman', 'Rifleman', 'Rifleman', 'Rifleman' }
 
@@ -240,6 +251,7 @@ function SquadLeaderAI:SetObjective(p_Team, p_Squad, p_Objective)
 		s_State.Reported = nil
 		s_State.LeaderFails = 0
 		s_State.LeaderCmd = nil
+		s_State.WaitSince, s_State.WaitedAt = nil, nil
 		if p_Objective ~= nil then
 			_Log(string.format('squad %d/%d: objective %s at (%.0f, %.0f) %s', s_State.Team, s_State.Squad, tostring(p_Objective.kind),
 				p_Objective.x or 0, p_Objective.z or 0, tostring(p_Objective.ref or '')))
@@ -450,6 +462,84 @@ function SquadLeaderAI:_Contact(p_State, p_Leader, p_Target, p_Now)
 	_SquadReport(p_State, 'contact', 'contact, enemy ' .. math.floor(s_Distance) .. ' m', s_EnemyPos)
 end
 
+---The median of a list of numbers (0 for none).
+local function _Median(p_Values)
+	if #p_Values == 0 then return 0.0 end
+	local s_Sorted = {}
+	for l_Index, l_Value in ipairs(p_Values) do s_Sorted[l_Index] = l_Value end
+	table.sort(s_Sorted)
+	return s_Sorted[math.floor(#s_Sorted / 2) + 1]
+end
+
+---The alive bot (not the carer) with the smallest summed distance to the others: where the squad meets.
+local function _Medoid(p_Alive, p_Carer)
+	local s_Best, s_BestSum = nil, math.huge
+	for _, l_A in ipairs(p_Alive) do
+		if l_A ~= p_Carer then
+			local s_Sum, s_Pos = 0.0, m_Bots:Pos(l_A)
+			for _, l_B in ipairs(p_Alive) do
+				if l_B ~= p_Carer then s_Sum = s_Sum + m_Bots:Flat(s_Pos, m_Bots:Pos(l_B)) end
+			end
+			if s_Sum < s_BestSum then s_Best, s_BestSum = s_Pos, s_Sum end
+		end
+	end
+	return s_Best and s_Best:Clone() or nil
+end
+
+---Route a bot to p_Spot; again only when the spot moved 5 m or the last route is STRAGGLER_EVERY s old.
+local function _WalkTo(p_State, p_Bot, p_Spot, p_Now)
+	local s_Cmd = p_State.Cmd[p_Bot.id]
+	if s_Cmd == nil or s_Cmd.Kind ~= 'move' or s_Cmd.Target == nil or m_Bots:Flat(s_Cmd.Target, p_Spot) > 5.0
+		or p_Now - s_Cmd.At > STRAGGLER_EVERY then
+		m_Bots:Walk(p_State, p_Bot, p_Spot)
+	end
+end
+
+---The leader's pace on the move: true = halt now. p_State.WaitSince is set while it halts.
+local function _Pace(p_State, p_Median, p_Now)
+	if p_State.WaitSince == nil then
+		if p_Median <= PACE_HALT or p_Now - (p_State.WaitedAt or -1000.0) < PACE_COOLDOWN then return false end
+		p_State.WaitSince, p_State.WaitBest, p_State.WaitBestAt = p_Now, p_Median, p_Now
+		return true
+	end
+	if p_Median < p_State.WaitBest - 2.0 then p_State.WaitBest, p_State.WaitBestAt = p_Median, p_Now end
+	if p_Median <= PACE_GO then
+		p_State.WaitSince = nil
+		return false
+	end
+	if p_Now - p_State.WaitBestAt > PACE_STALL then
+		p_State.WaitSince = nil
+		p_State.WaitedAt = p_Now
+		return false
+	end
+	return true
+end
+
+---One log line per TRACE_EVERY s for a moving squad: the leader and every member with its distance to the leader and
+---fun-bots' state sample (st state, mv how it moves, f whom it follows, n way-points left, sp speed mode, v m/s, s whom
+---it shoots at, stk stuck s). What makes a member fall behind, measured instead of guessed.
+local function _Trace(p_State, p_Leader, p_Alive, p_Now, p_Target)
+	if p_Now - (p_State.TracedAt or -1000.0) < TRACE_EVERY then return end
+	p_State.TracedAt = p_Now
+	local function _Fields(p_Bot)
+		local s_Row = m_Bots:State(p_Bot)
+		if s_Row == nil then return 'nostate' end
+		return string.format('%s/%s f%s n%s sp%s v%.1f s%s stk%.1f', tostring(s_Row.st), tostring(s_Row.mv), tostring(s_Row.f),
+			tostring(s_Row.n), tostring(s_Row.sp), tonumber(s_Row.v) or 0, tostring(s_Row.s), tonumber(s_Row.stk) or 0)
+	end
+	local s_LeaderPos = m_Bots:Pos(p_Leader)
+	local s_Parts = {}
+	for _, l_Bot in ipairs(p_Alive) do
+		if l_Bot ~= p_Leader then
+			s_Parts[#s_Parts + 1] = string.format('%d:%dm %s', l_Bot.id, math.floor(m_Bots:Flat(m_Bots:Pos(l_Bot), s_LeaderPos)), _Fields(l_Bot))
+		end
+	end
+	_Log(string.format('trace %d/%d t=%.0f %s lead %d (%d, %d) obj %dm %s%s | %s', p_State.Team, p_State.Squad, p_Now,
+		tostring(p_State.Phase), p_Leader.id, math.floor(s_LeaderPos.x), math.floor(s_LeaderPos.z),
+		math.floor(m_Bots:Flat(s_LeaderPos, p_Target)), _Fields(p_Leader), p_State.WaitSince and ' HALT' or '',
+		table.concat(s_Parts, '; ')))
+end
+
 function SquadLeaderAI:_Update(p_State, p_Now)
 	local s_Objective = p_State.Objective
 	local s_All, s_Alive = m_Bots:Members(p_State.Team, p_State.Squad)
@@ -492,15 +582,36 @@ function SquadLeaderAI:_Update(p_State, p_Now)
 
 	if p_State.Phase == 'gather' then
 		p_State.GatherSince = p_State.GatherSince or p_Now
-		m_Bots:Hold(p_State, s_Leader)
+		_Trace(p_State, s_Leader, s_Alive, p_Now, s_Target)
+		-- where to meet: the bot closest to all the others (the leader when the squad spawned together). A follower
+		-- of a leader 200 m away never moves (fun-bots' following needs a trail): far bots are routed to the spot.
+		local s_Spot = _Medoid(s_Alive, s_Carer)
+		if s_Spot == nil then s_Spot = s_LeaderPos end
+		if m_Bots:Flat(s_LeaderPos, s_Spot) > GATHER_RANGE * 0.5 then
+			_WalkTo(p_State, s_Leader, s_Spot, p_Now)
+		else
+			m_Bots:Hold(p_State, s_Leader)
+		end
 		local s_Together = true
+		local s_Distances = {}
 		for _, l_Bot in ipairs(s_Alive) do
 			if l_Bot ~= s_Leader and l_Bot ~= s_Carer then
-				m_Bots:Follow(p_State, l_Bot, s_Leader)
-				if m_Bots:Pos(l_Bot):Distance(s_LeaderPos) > GATHER_RANGE then s_Together = false end
+				local s_Distance = m_Bots:Flat(m_Bots:Pos(l_Bot), s_LeaderPos)
+				s_Distances[#s_Distances + 1] = s_Distance
+				if s_Distance <= FOLLOW_RANGE then
+					m_Bots:Follow(p_State, l_Bot, s_Leader)
+				elseif m_Bots:Flat(m_Bots:Pos(l_Bot), s_Spot) > GATHER_RANGE * 0.5 then
+					_WalkTo(p_State, l_Bot, s_Spot, p_Now)
+				else
+					m_Bots:Hold(p_State, l_Bot)
+				end
+				if s_Distance > GATHER_RANGE then s_Together = false end
 			end
 		end
-		if s_Together or p_Now - p_State.GatherSince > GATHER_WAIT or m_Bots:Flat(s_LeaderPos, s_Target) < ARRIVE * 3 then
+		local s_Median = _Median(s_Distances)
+		local s_Waited = p_Now - p_State.GatherSince
+		if s_Together or (s_Waited > GATHER_WAIT and s_Median <= GATHER_RANGE) or s_Waited > GATHER_MAX
+			or m_Bots:Flat(s_LeaderPos, s_Target) < ARRIVE * 3 then
 			p_State.Phase = 'move'
 			p_State.LeaderCmd = nil
 			_Log(string.format('squad %d/%d: moving out, %d with %s, objective %d m', p_State.Team, p_State.Squad, #s_Alive,
@@ -522,10 +633,10 @@ function SquadLeaderAI:_Update(p_State, p_Now)
 			end
 			return
 		end
+		_Trace(p_State, s_Leader, s_Alive, p_Now, s_Target)
 		-- The members: on the leader's trail (fun-bots' following: they walk where it walked, at its pace), or in a
 		-- wedge (MOVE_FORMATION). One that fell far behind is routed to the leader and joins the trail again there.
-		local s_Far = 0
-		local s_Members = 0
+		local s_Distances = {}
 		if MOVE_FORMATION == 'wedge' then
 			if p_Now - (p_State.FormedAt or -1000.0) >= FORMATION_EVERY then
 				p_State.FormedAt = p_Now
@@ -558,34 +669,33 @@ function SquadLeaderAI:_Update(p_State, p_Now)
 		end
 		for _, l_Bot in ipairs(s_Alive) do
 			if l_Bot ~= s_Leader and l_Bot ~= s_Carer then
-				s_Members = s_Members + 1
 				local s_Distance = m_Bots:Flat(m_Bots:Pos(l_Bot), s_LeaderPos)
-				if s_Distance > CATCHUP_SPREAD then s_Far = s_Far + 1 end
+				s_Distances[#s_Distances + 1] = s_Distance
 				if MOVE_FORMATION ~= 'wedge' then
 					local s_MemberCmd = p_State.Cmd[l_Bot.id]
-					if s_Distance > REGROUP_SPREAD then
-						if s_MemberCmd == nil or s_MemberCmd.Kind ~= 'move' or p_Now - s_MemberCmd.At > STRAGGLER_EVERY then
+					local s_Row = m_Bots:State(l_Bot)
+					-- a follower standing still away from the leader (fun-bots: no trail left to walk)
+					local s_StuckFollower = s_MemberCmd ~= nil and s_MemberCmd.Kind == 'follow' and s_Row ~= nil
+						and (tonumber(s_Row.v) or 0) < 0.5 and s_Distance > REJOIN_RANGE
+					if s_Distance > REGROUP_SPREAD or s_StuckFollower then
+						-- routed to where the leader is now; again when it moved 10 m on or every STRAGGLER_EVERY s
+						if s_MemberCmd == nil or s_MemberCmd.Kind ~= 'move' or s_MemberCmd.Target == nil
+							or m_Bots:Flat(s_MemberCmd.Target, s_LeaderPos) > 10.0 or p_Now - s_MemberCmd.At > STRAGGLER_EVERY then
 							m_Bots:Walk(p_State, l_Bot, s_LeaderPos:Clone())
 						end
-					elseif s_Distance < FOLLOW_RANGE or s_MemberCmd == nil or s_MemberCmd.Kind ~= 'move' then
+					elseif s_Distance < REJOIN_RANGE or s_MemberCmd == nil or s_MemberCmd.Kind ~= 'move' then
 						m_Bots:Follow(p_State, l_Bot, s_Leader)
 					end
 				end
 			end
 		end
-		-- Most of the squad fell behind: the leader halts until they are close again (at most CATCHUP_WAIT, then
-		-- it goes on for CATCHUP_COOLDOWN at least: a squad with a stuck member still gets there).
-		if s_Members > 0 and s_Far * 2 > s_Members and p_Now - (p_State.WaitedAt or -1000.0) > CATCHUP_COOLDOWN then
-			p_State.WaitSince = p_State.WaitSince or p_Now
-			if p_Now - p_State.WaitSince <= CATCHUP_WAIT then
-				m_Bots:Hold(p_State, s_Leader)
-				p_State.LeaderCmd = nil
-				return
-			end
-		end
-		if p_State.WaitSince ~= nil then
-			p_State.WaitSince = nil
-			p_State.WaitedAt = p_Now
+		-- Pacing by the median member distance: halt above PACE_HALT, walk on at PACE_GO, or when the squad has
+		-- not closed in by 2 m for PACE_STALL s (then no halt for PACE_COOLDOWN: a stuck squad still gets there).
+		if _Pace(p_State, _Median(s_Distances), p_Now) then
+			m_Bots:Hold(p_State, s_Leader)
+			p_State.LeaderCmd = nil
+			self:_Rally(p_State, s_Leader, s_Alive, p_Now)
+			return
 		end
 		-- The leader walks: fun-bots routes it, reroutes it around stuck connections and says when it is done or
 		-- gave up. A fresh route every LEADER_REISSUE s, or at once when the last one ended short of the objective.

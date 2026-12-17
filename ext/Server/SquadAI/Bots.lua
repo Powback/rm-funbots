@@ -7,21 +7,53 @@
 --   Bots:Members(team, squad)       the squad's bots (all, alive), sorted by player id
 --   Bots:Walk / Form / Follow / Hold / Release(state, player, ...)   one FunBots:Command for one bot
 --   Bots:Status(id)                 the last FunBots:CommandStatus of a command sent from here
+--   Bots:State(player)              fun-bots' last FunBots:BotState row for the bot (state, how it moves, speed, whom
+--                                   it shoots at, ...: fields in fun-bots' BotStatePublisher), or nil
 --
 -- Command ids are strings 'sq<orderId>.<n>': CommanderExecutor maps them back to rm-commander's order (orderId 0 =
 -- none), so the browser shows which order a bot works on while the squad leader AI moves it.
 
 local Bots = class('SquadBots')
 
+local STATE_EVERY = 1.0   -- game s between fun-bots' BotState samples
+local STATE_RENEW = 10.0  -- game s between two asks (fun-bots stops 30 s after the last one)
+
 function Bots:__init()
 	self.m_Now = 0.0
 	self.m_Seq = 0
 	self.m_Status = {} -- command id -> { Status, Note, At }
+	self.m_State = {}  -- player id -> fun-bots' last BotState row (+ At)
+	self.m_StateAsked = -1000.0
 	Events:Subscribe('UpdateManager:Update', self, function(p_Self, p_DeltaTime, p_Pass)
-		if p_Pass == UpdatePass.UpdatePass_PostFrame then p_Self.m_Now = p_Self.m_Now + p_DeltaTime end
+		if p_Pass ~= UpdatePass.UpdatePass_PostFrame then return end
+		p_Self.m_Now = p_Self.m_Now + p_DeltaTime
+		-- fun-bots' per-bot state sample, once a game second (its lease ends 30 s after the last ask)
+		if p_Self.m_Now - p_Self.m_StateAsked > STATE_RENEW then
+			p_Self.m_StateAsked = p_Self.m_Now
+			Events:Dispatch('FunBots:BotStateMode', STATE_EVERY)
+		end
 	end)
 	Events:Subscribe('FunBots:CommandStatus', self, self.OnCommandStatus)
-	Events:Subscribe('Level:Destroy', self, function(p_Self) p_Self.m_Status = {} end)
+	Events:Subscribe('FunBots:BotState', self, self.OnBotState)
+	Events:Subscribe('FunBots:Ready', self, function(p_Self) p_Self.m_StateAsked = -1000.0 end)
+	Events:Subscribe('Level:Destroy', self, function(p_Self) p_Self.m_Status = {}; p_Self.m_State = {} end)
+end
+
+function Bots:OnBotState(p_Rows)
+	if type(p_Rows) ~= 'table' then return end
+	for _, l_Row in ipairs(p_Rows) do
+		if type(l_Row) == 'table' and l_Row.p ~= nil then
+			l_Row.At = self.m_Now
+			self.m_State[self:Int(l_Row.p)] = l_Row
+		end
+	end
+end
+
+---fun-bots' last state row for a bot (no older than 5 game s), or nil.
+function Bots:State(p_Player)
+	local s_Row = p_Player and self.m_State[p_Player.id]
+	if s_Row == nil or self.m_Now - s_Row.At > 5.0 then return nil end
+	return s_Row
 end
 
 function Bots:Now()

@@ -60,7 +60,24 @@ end
 
 function RMSpawn:OnSpawnBotResult(p_PlayerId, p_Ok, p_Text)
 	Events:Dispatch('FunBots:SpawnResult', p_PlayerId, p_Ok == true, p_Text)
-	if p_Ok then return end
+	if p_Ok then
+		-- RealityMod answers '<kit it gave> at <spawn point>'. Its kit rules may refuse the role's kit and keep the
+		-- default (Rifleman): e.g. AutomaticRifleman and LightAntiTank need >= 4 players in the squad. One line per
+		-- asked -> given pair and squad size, so the read-back below is explained.
+		local s_Id = math.tointeger(tonumber(p_PlayerId) or -1) or -1
+		local s_Asked = self.m_Asked[s_Id]
+		local s_Given = tostring(p_Text or ''):match('^(%S+) at ')
+		if s_Asked ~= nil and s_Given ~= nil and s_Given ~= s_Asked then
+			local s_Player = PlayerManager:GetPlayerById(s_Id)
+			local s_Count = s_Player and #PlayerManager:GetPlayersBySquad(s_Player.teamId, s_Player.squadId) or -1
+			local s_Key = s_Asked .. '>' .. s_Given .. '/' .. s_Count
+			if not self.m_Logged[s_Key] then
+				self.m_Logged[s_Key] = true
+				print(LOG .. string.format('kit asked %s, RealityMod gave %s (squad of %d)', s_Asked, s_Given, s_Count))
+			end
+		end
+		return
+	end
 	-- one log line per distinct refusal reason, not one per bot per retry
 	local s_Text = tostring(p_Text)
 	if self.m_Refusals[s_Text] then return end
