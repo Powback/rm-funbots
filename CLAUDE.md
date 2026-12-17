@@ -1,8 +1,37 @@
 # RM-FunBots - Claude Development Guide
 
+## What runs today (2026-12)
+
+fun-bots is a generic bot mod; everything that knows RealityMod or rm-commander lives here. A VU mod has its own Lua
+state, so this mod reaches fun-bots only through fun-bots' cross-mod API: Events named `FunBots:*`, listed at the top
+of fun-bots' `ext/Server/PluginManager.lua` (it cannot `require('PluginManager')`; the Aug 2026 design below assumed it
+could, and never ran).
+
+Loaded (`ext/Server/__init__.lua`; the full table, what is not ported yet and the triage of the Aug 2026 modules:
+`docs/STATUS.md`):
+
+| | |
+|---|---|
+| `SquadAI/Bots.lua` | game clock, bot detection, squad members, one `FunBots:Command` per bot, tagged `sq<orderId>.<n>` |
+| `SquadAI/SquadLeaderAI.lua` | the RM squad doctrine: gather, move in a wedge, posts at the objective, care, rally, FOB, contact reports, human squad leaders' markers, kits by squad role |
+| `SquadAI/CommanderAI.lua` | the AI commander of a team without a human one, from RealityMod's `RMCommander:RMState` |
+| `Executor/CommanderExecutor.lua` | rm-commander's orders (`RMCommander:Order`/`OrderCancel` -> `OrderStatus`/`UnitOrder`) carried out as fun-bots commands (`FunBots:Command`); automatic orders go to the SquadLeaderAI, a human order takes the squad from it. rm-commander's events are unchanged. |
+| `Executor/RMSpawn.lua` | while RealityMod publishes `RMCommander:RMState`, bots spawn through RM (`FunBots:SpawnExternally` lease, `RMCommander:SpawnBot` with the squad role's kit); RM's gadget asset names go to fun-bots' weapon read-back (`FunBots:WeaponAliases`) |
+| `Executor/BotDebugRelay.lua` | rm-commander's bot debug view (`RMCommander:BotDebugMode`/`BotDebug` <-> `FunBots:DebugMode`/`BotDebug`) |
+
+Not loaded: `SquadAI/legacy/` (the versions that ran inside fun-bots; vehicles, contact drill, AT hunt and the frozen
+report are not ported yet; offline tests `tools/test-{armour,at-hunt,contact-drill,frozen,human-sl,rides}.lua` run
+against them), and the first design (`RMFunBotsServer.lua`, `Core/`, `Adapters/`, `AI/`, `Commands/`, `Voice/`,
+`ext/Client`), triaged in `docs/STATUS.md`. Offline tests: `tools/test-*.lua` under Lua 5.4 (vu-devenv `./dev lua run`).
+
+Works without RealityMod (fun-bots then spawns the bots itself). Test loop: vu-devenv, `--mods commander` (fun-bots +
+rm-funbots + rm-commander), rm-commander's bot-order check, and with RealityMod staged the `squad-ai` and
+`debug-relay` checks (`contrib/devenv/rm-commander/README.md` there).
+
 ## Overview
 
-RM-FunBots is a plugin mod that integrates FunBots with RealityMod for Venice Unleashed (BF3). All four phases are now implemented:
+The rest of this file describes the first (Aug 2026) design. It never ran; `docs/STATUS.md` says which parts are
+duplicated by the loaded modules above and in what order the rest could come up. Its four phases:
 
 - **Phase 1**: Core integration (spawn, kit, squad adapters)
 - **Phase 2**: Tactical AI (suppression, cover, bounding overwatch, room clearing, ambush, patrol)

@@ -1,15 +1,14 @@
 {
 	"Name": "rm-funbots",
 	"Authors": ["RM-FunBots Team"],
-	"Description": "RealityMod integration plugin for FunBots - provides RM-specific spawning, kits, squads, and tactical AI",
+	"Description": "RealityMod and rm-commander on top of fun-bots: rm-commander's orders carried out by fun-bots' bots, bots spawned through RealityMod, through fun-bots' cross-mod plugin API",
 	"URL": "https://github.com/BF3RM/rm-funbots",
-	"Version": "1.0.0",
+	"Version": "1.1.0",
 	"HasWebUI": false,
 	"HasVeniceEXT": true,
 	"Tags": ["realitymod", "fun-bots", "bots", "ai"],
 	"Dependencies": {
 		"veniceext": "^1.10.0",
-		"fun-bots": "^3.0.0",
-		"RealityMod": "^0.0.0"
+		"fun-bots": "^3.6.0"
 	}
 }
