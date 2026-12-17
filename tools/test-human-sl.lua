@@ -58,7 +58,7 @@ g_CommanderExecutor = { RouteBot = function(_, b, t) return { { Position = t } }
 	CommandBot = function(_, b, tag, pts) walked[#walked + 1] = { bot = b, tag = tag, at = pts[1] and pts[1].Position }
 		b._FollowWayPoints = pts; b._RemoteWalk = { CommandId = 'sl:' .. tag } end }
 g_SquadLeaderAI, g_CommanderAI = {}, { Kits = function() return {} end }
-dofile(HERE .. '/ext/Server/SquadAI/SquadLeaderAI.lua')
+dofile(HERE .. '/ext/Server/SquadAI/legacy/SquadLeaderAI.lua')
 local ai = SquadLeaderAI()
 g_SquadLeaderAI = ai
 local function last(b) for i = #walked, 1, -1 do if walked[i].bot == b then return walked[i] end end end

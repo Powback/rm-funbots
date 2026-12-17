@@ -15,12 +15,15 @@
 -- Order ids stay the ids rm-commander picked; only statuses and bot assignments of orders that went through here
 -- are passed back (fun-bots' commands from other mods are none of rm-commander's business).
 --
--- HACK: an automatic order (auto = true, CommanderAI through the database) used to go to the SquadLeaderAI, which
--- ran it as a squad objective. Both live in SquadAI/ and are not loaded yet (they read fun-bots' bots directly and
--- need porting onto fun-bots' cross-mod API); until then an auto order is carried out like a human's. Real fix:
--- port SquadAI/ (follow-up) and hand auto orders to it again.
+-- An automatic order (auto = true: CommanderAI's plan, back from the database) goes to the SquadLeaderAI, which
+-- already runs it as the squad's objective and reports its status under the order's id. A human's order takes the
+-- squad away from the SquadLeaderAI (a single bot's order: that bot's squad) and goes to fun-bots as a command.
+-- The SquadLeaderAI's own commands carry ids 'sq<orderId>.<n>' (SquadAI/Bots.lua): a bot taking one works on that
+-- order, which is passed on as its UnitOrder.
 
 local LOG = '[CommanderExecutor] '
+
+local m_SquadLeaderAI = require('SquadAI/SquadLeaderAI')
 
 local CommanderExecutor = class('CommanderExecutor')
 
@@ -52,6 +55,25 @@ function CommanderExecutor:OnOrder(p_Order)
 		return
 	end
 	self.m_Ours[s_Id] = true
+	if p_Order.auto and p_Order.targetKind == 'squad' and p_Order.kind ~= 'release' then
+		local s_Objective = m_SquadLeaderAI:GetObjective(p_Order.team, p_Order.targetId)
+		if s_Objective ~= nil then
+			s_Objective.orderId = s_Id
+			m_SquadLeaderAI:SetObjective(p_Order.team, p_Order.targetId, s_Objective)
+			Events:Dispatch('RMCommander:OrderStatus', s_Id, 'executing', 'squad leader has it')
+			return
+		end
+		-- no objective here (the squad leader AI lost it, a level change): carried out like a human's order
+		print(LOG .. string.format('order %d: automatic, but the squad leader AI has no objective for %s/%s', s_Id,
+			tostring(p_Order.team), tostring(p_Order.targetId)))
+	elseif not p_Order.auto then
+		local s_Squad = p_Order.targetId
+		if p_Order.targetKind == 'unit' then
+			local s_Player = PlayerManager:GetPlayerById(_Id(p_Order.targetId) or -1)
+			s_Squad = s_Player and s_Player.squadId or nil
+		end
+		if s_Squad ~= nil then m_SquadLeaderAI:Release(p_Order.team, s_Squad) end
+	end
 	Events:Dispatch('FunBots:Command', {
 		id = s_Id,
 		team = p_Order.team,
@@ -78,7 +100,10 @@ function CommanderExecutor:OnBotCommand(p_PlayerId, p_Id)
 	local s_Player = _Id(p_PlayerId)
 	if s_Player == nil then return end
 	local s_Id = _Id(p_Id) or 0
+	-- the squad leader AI's own command: the order it works for (0: none)
+	if type(p_Id) == 'string' then s_Id = _Id(p_Id:match('^sq(%d+)%.')) or 0 end
 	if s_Id ~= 0 and self.m_Ours[s_Id] then
+		if self.m_BotOrder[s_Player] == s_Id then return end
 		self.m_BotOrder[s_Player] = s_Id
 		Events:Dispatch('RMCommander:UnitOrder', s_Player, s_Id)
 	elseif self.m_BotOrder[s_Player] ~= nil then

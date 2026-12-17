@@ -14,6 +14,8 @@
 
 local LOG = '[CommanderExecutor] '
 
+local m_SquadLeaderAI = require('SquadAI/SquadLeaderAI')
+
 -- set false to let fun-bots spawn the bots even while RealityMod runs
 local SPAWN_THROUGH_REALITYMOD = true
 -- seconds a lease holds without the next RMState (RM sends one a second)
@@ -26,6 +28,7 @@ local RMSpawn = class('RMSpawn')
 
 function RMSpawn:__init()
 	self.m_Kits = {}
+	self.m_Asked = {} -- playerId -> the kit asked for at its last spawn (its squad role)
 	self.m_Logged = {}
 	self.m_Refusals = {}
 
@@ -49,8 +52,10 @@ function RMSpawn:OnRMState(p_State)
 end
 
 function RMSpawn:OnSpawnRequested(p_PlayerId, p_TeamId, p_SquadId)
-	-- no kit: RealityMod picks one and applies its kit limits (a squad role per bot comes back with SquadAI/)
-	Events:Dispatch('RMCommander:SpawnBot', p_PlayerId, nil)
+	-- the kit is the bot's role in its squad (SquadLeaderAI); RealityMod applies its kit limits to it
+	local s_Kit = m_SquadLeaderAI:KitFor(p_PlayerId, p_TeamId, p_SquadId)
+	self.m_Asked[math.tointeger(tonumber(p_PlayerId) or -1) or -1] = s_Kit
+	Events:Dispatch('RMCommander:SpawnBot', p_PlayerId, s_Kit)
 end
 
 function RMSpawn:OnSpawnBotResult(p_PlayerId, p_Ok, p_Text)
@@ -64,12 +69,14 @@ function RMSpawn:OnSpawnBotResult(p_PlayerId, p_Ok, p_Text)
 end
 
 function RMSpawn:OnBotLoadout(p_PlayerId, p_Summary)
-	local s_Kit = self.m_Kits[p_PlayerId] or self.m_Kits[tostring(p_PlayerId)] or '?'
+	-- the kit asked for (RealityMod's own kit name reaches RMState only a second later)
+	local s_Kit = self.m_Asked[math.tointeger(tonumber(p_PlayerId) or -1) or -1] or self.m_Kits[p_PlayerId]
+		or self.m_Kits[tostring(p_PlayerId)] or '?'
 	-- one line per distinct loadout (kits differ), not one per spawn
 	local s_Key = tostring(s_Kit) .. ' | ' .. tostring(p_Summary)
 	if self.m_Logged[s_Key] then return end
 	self.m_Logged[s_Key] = true
-	print(LOG .. 'weapons read from a RealityMod soldier (' .. tostring(s_Kit) .. '): ' .. tostring(p_Summary))
+	print(LOG .. 'weapons read from a RealityMod soldier (kit asked: ' .. tostring(s_Kit) .. '): ' .. tostring(p_Summary))
 end
 
 return RMSpawn()

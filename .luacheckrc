@@ -15,7 +15,7 @@ globals = {
 exclude_files = {
 	"ext/Server/RMFunBotsServer.lua", "ext/Server/RMFunBotsManager.lua",
 	"ext/Server/Core/**", "ext/Server/Adapters/**", "ext/Server/AI/**", "ext/Server/Commands/**", "ext/Server/Voice/**",
-	"ext/Client/**", "ext/Shared/**",
+	"ext/Server/SquadAI/legacy/**", "ext/Client/**", "ext/Shared/**",
 }
 
 ignore = {

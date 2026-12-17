@@ -29,7 +29,7 @@ package.preload['PluginManager'] = function() return { AddHook = function() end,
 package.preload['Vehicles'] = function() return {} end
 package.preload['NavZones'] = function() return {} end
 g_CommanderExecutor, g_SquadLeaderAI, g_CommanderAI = {}, {}, {}
-dofile(HERE .. '/ext/Server/SquadAI/SquadLeaderAI.lua')
+dofile(HERE .. '/ext/Server/SquadAI/legacy/SquadLeaderAI.lua')
 
 local function bot(p_Name, p_X, p_Z, p_Points)
 	local s_Soldier = { worldTransform = { trans = Vec3(p_X, 0, p_Z) } }
