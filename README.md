@@ -4,6 +4,28 @@
 
 RM-FunBots bridges FunBots with RealityMod, adding realistic squad-based AI behavior, tactical movement, and voice command support.
 
+## What runs today (2026-12)
+
+fun-bots is a generic bot mod; everything that knows RealityMod or rm-commander lives here. A VU mod has its own Lua
+state, so this mod reaches fun-bots only through fun-bots' cross-mod API: Events named `FunBots:*`, listed at the top
+of fun-bots' `ext/Server/PluginManager.lua` (it cannot `require('PluginManager')`; the Aug 2026 design below assumed it
+could, and never ran).
+
+Loaded (`ext/Server/__init__.lua`):
+
+| | |
+|---|---|
+| `Executor/CommanderExecutor.lua` | rm-commander's orders (`RMCommander:Order`/`OrderCancel` -> `OrderStatus`/`UnitOrder`) carried out as fun-bots commands (`FunBots:Command`). rm-commander's events are unchanged. |
+| `Executor/RMSpawn.lua` | while RealityMod publishes `RMCommander:RMState`, bots spawn through RM (`FunBots:SpawnExternally` lease, `RMCommander:SpawnBot`); RM's gadget asset names go to fun-bots' weapon read-back (`FunBots:WeaponAliases`) |
+| `Executor/BotDebugRelay.lua` | rm-commander's bot debug view (`RMCommander:BotDebugMode`/`BotDebug` <-> `FunBots:DebugMode`/`BotDebug`) |
+
+Not loaded yet (follow-up: port onto the cross-mod API): `SquadAI/SquadLeaderAI.lua` and `SquadAI/CommanderAI.lua`
+(the RM squad doctrine and AI commander, moved out of fun-bots; offline tests `tools/test-*.lua`, run with a Lua 5.4),
+and the first design (`RMFunBotsServer.lua`, `Core/`, `Adapters/`, `AI/`, `Commands/`, `Voice/`, `ext/Client`).
+
+Works without RealityMod (fun-bots then spawns the bots itself). Test loop: vu-devenv, `--mods commander` (fun-bots +
+rm-funbots + rm-commander), rm-commander's bot-order check (`contrib/devenv/rm-commander/README.md` there).
+
 ## Features
 
 ### Phase 1: Core Integration ✅

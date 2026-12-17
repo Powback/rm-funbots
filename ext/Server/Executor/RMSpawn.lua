@@ -1,0 +1,75 @@
+-- RMSpawn: fun-bots' bots spawn through RealityMod while RealityMod runs.
+--
+-- While RealityMod publishes its state (RMCommander:RMState, once a second, through rm-commander's bridge), its
+-- CommanderSpawner is there to answer, so the bots' soldiers come out of RM's own spawn flow (kits, spawn points,
+-- magazines) instead of fun-bots'. Without RealityMod nothing changes: no state, no lease, fun-bots spawns.
+--
+--   RMCommander:RMState                  -> FunBots:SpawnExternally ('rm-funbots', LEASE)   renewed every state
+--   FunBots:SpawnRequested (pid, t, s)   -> RMCommander:SpawnBot (pid, kit)
+--   RMCommander:SpawnBotResult (pid, ok) -> FunBots:SpawnResult (pid, ok, text)   fun-bots reads the weapons back
+--   FunBots:BotLoadout (pid, summary)    -> one log line per distinct kit + loadout
+--
+-- RealityMod's kits hand out gadgets under asset names fun-bots lists under other names: they go to fun-bots as
+-- weapon aliases (FunBots:WeaponAliases), sent on load and again whenever fun-bots (re)loads (FunBots:Ready).
+
+local LOG = '[CommanderExecutor] '
+
+-- set false to let fun-bots spawn the bots even while RealityMod runs
+local SPAWN_THROUGH_REALITYMOD = true
+-- seconds a lease holds without the next RMState (RM sends one a second)
+local LEASE = 5.0
+
+-- RealityMod's asset names (leaf without U_) -> fun-bots' weapon names
+local WEAPON_ALIASES = { MedicBag = 'Medkit', Defibrillator = 'Defib', AmmoBag = 'Ammobag', RepairTool = 'Repairtool' }
+
+local RMSpawn = class('RMSpawn')
+
+function RMSpawn:__init()
+	self.m_Kits = {}
+	self.m_Logged = {}
+	self.m_Refusals = {}
+
+	Events:Subscribe('Extension:Loaded', self, self.SendSetup)
+	Events:Subscribe('FunBots:Ready', self, self.SendSetup)
+	Events:Subscribe('RMCommander:RMState', self, self.OnRMState)
+	Events:Subscribe('FunBots:SpawnRequested', self, self.OnSpawnRequested)
+	Events:Subscribe('RMCommander:SpawnBotResult', self, self.OnSpawnBotResult)
+	Events:Subscribe('FunBots:BotLoadout', self, self.OnBotLoadout)
+end
+
+function RMSpawn:SendSetup()
+	Events:Dispatch('FunBots:WeaponAliases', WEAPON_ALIASES)
+end
+
+function RMSpawn:OnRMState(p_State)
+	if type(p_State) == 'table' and type(p_State.kits) == 'table' then self.m_Kits = p_State.kits end
+	if SPAWN_THROUGH_REALITYMOD then
+		Events:Dispatch('FunBots:SpawnExternally', 'rm-funbots', LEASE)
+	end
+end
+
+function RMSpawn:OnSpawnRequested(p_PlayerId, p_TeamId, p_SquadId)
+	-- no kit: RealityMod picks one and applies its kit limits (a squad role per bot comes back with SquadAI/)
+	Events:Dispatch('RMCommander:SpawnBot', p_PlayerId, nil)
+end
+
+function RMSpawn:OnSpawnBotResult(p_PlayerId, p_Ok, p_Text)
+	Events:Dispatch('FunBots:SpawnResult', p_PlayerId, p_Ok == true, p_Text)
+	if p_Ok then return end
+	-- one log line per distinct refusal reason, not one per bot per retry
+	local s_Text = tostring(p_Text)
+	if self.m_Refusals[s_Text] then return end
+	self.m_Refusals[s_Text] = true
+	print(LOG .. 'RealityMod refused a bot spawn: ' .. s_Text)
+end
+
+function RMSpawn:OnBotLoadout(p_PlayerId, p_Summary)
+	local s_Kit = self.m_Kits[p_PlayerId] or self.m_Kits[tostring(p_PlayerId)] or '?'
+	-- one line per distinct loadout (kits differ), not one per spawn
+	local s_Key = tostring(s_Kit) .. ' | ' .. tostring(p_Summary)
+	if self.m_Logged[s_Key] then return end
+	self.m_Logged[s_Key] = true
+	print(LOG .. 'weapons read from a RealityMod soldier (' .. tostring(s_Kit) .. '): ' .. tostring(p_Summary))
+end
+
+return RMSpawn()
