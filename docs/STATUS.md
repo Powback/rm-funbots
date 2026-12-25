@@ -10,7 +10,7 @@ events, listed at the top of fun-bots' `ext/Server/PluginManager.lua`), RealityM
 | module | what it does | how it is proven |
 |---|---|---|
 | `SquadAI/Bots.lua` | game clock, bot detection (`onlineId == 0`), squad members, one `FunBots:Command` per bot (`move`, `move` + `direct`, `follow`, `hold`, `release`) tagged `sq<orderId>.<n>` | `tools/test-squad-ai.lua`; live below |
-| `SquadAI/SquadLeaderAI.lua` | the squad doctrine on the cross-mod API: gather (members follow the leader), move (leader routed, members on its trail, stragglers routed back, the leader halts up to 15 s for a squad that fell behind), engage (posts on a ring, leader in the middle, `done`), hold, care (revive / heal / resupply over RM events), rally, FOB drop, contact drill (`SquadAI/ContactDrill.lua`), stuck-member check, human squad leaders (follow the human, or carry out the SL marker), kits by squad role | `tools/test-squad-ai.lua`, `tools/test-squad-drill.lua`; vu-devenv `rmc_orders.py squad-ai` |
+| `SquadAI/SquadLeaderAI.lua` | the squad doctrine on the cross-mod API: gather (members follow the leader), move (leader routed, members on its trail, stragglers routed back, the leader halts up to 15 s for a squad that fell behind), engage (posts on a ring, leader in the middle, `done`), hold, care (revive / heal / resupply over RM events), rally, FOB drop, contact drill (`SquadAI/ContactDrill.lua`), stuck-member check, transport rides (`SquadAI/Rides.lua`), human squad leaders (follow the human, or carry out the SL marker), kits by squad role | `tools/test-squad-ai.lua`, `tools/test-squad-drill.lua`, `tools/test-squad-rides.lua`; vu-devenv `rmc_orders.py squad-ai` |
 | `SquadAI/CommanderAI.lua` | the AI commander from RealityMod's `RMCommander:RMState`: hold in PreGame, attack / defend / FOB along the AAS lane, mutual support on contact, yields 150 s to a human commander | `tools/test-squad-ai.lua`; `rmc_orders.py squad-ai` |
 | `Executor/CommanderExecutor.lua` | rm-commander's orders -> `FunBots:Command`; automatic orders -> SquadLeaderAI (status under the order id); a human order releases that squad from the AI; `sq<orderId>` commands -> `RMCommander:UnitOrder` | rm-commander `server-check` (bot-order); `test-squad-ai.lua` |
 | `Executor/RMSpawn.lua` | bots spawn through RealityMod while it publishes its state, with their squad role's kit; RM gadget names as weapon aliases for fun-bots' read-back | server log `[CommanderExecutor] weapons read from a RealityMod soldier (<kit>)` |
@@ -24,10 +24,8 @@ reference for the parts below that are not ported yet.
 
 | part | needs from fun-bots | proposed order | check that would prove it |
 |---|---|---|---|
-| transport rides | `enter` / `exit` vehicle commands and vehicle routing (`BotCommands:RouteVehicle` exists in-process: a `drive` command kind), the driver's progress | 3 | `test-rides.lua`; live: a squad with an objective > 280 m away mounts a transport and dismounts within 60 m of it |
-| armour crews | rides + RM key claims (already RM events) + Crewman kit (KitFor) | 4 (then `ARMOUR_CREWS = true` in CommanderAI) | `test-armour.lua`; live: a crew claims a key, mounts and overwatches 80-140 m from the objective |
-| launcher hunt (AT) | the bot's gadget (fun-bots' `FunBots:BotLoadout` summary has it) and "fire at that vehicle" | 5 | `test-at-hunt.lua`; live: a launcher bot hits an enemy vehicle |
-| wrecks / narrow passages | the vehicle route-danger hook (`BotCommands:VehicleRouteDanger`) is in-process only: an event-fed danger list | with 3 | `test-rides.lua` |
+| armour crews | rides + RM key claims (already RM events) + Crewman kit (KitFor) | 1 (then `ARMOUR_CREWS = true` in CommanderAI) | `test-armour.lua`; live: a crew claims a key, mounts and overwatches 80-140 m from the objective |
+| launcher hunt (AT) | the bot's gadget (fun-bots' `FunBots:BotLoadout` summary has it) and "fire at that vehicle" | 2 | `test-at-hunt.lua`; live: a launcher bot hits an enemy vehicle |
 
 ## Aug 2026 design (`RMFunBotsServer.lua` and its modules): triage
 
@@ -56,7 +54,7 @@ and computed positions nobody consumes.
 | `Commands/PlayerCommandHandler.lua` + client `ui/CommandMenu.lua` | no (`Logger`, no client `__init__.lua`) | `FunBots:Command` | rm-commander's browser orders + RealityMod's SL markers | park; an in-game menu would issue rm-commander orders | client e2e: menu order -> bot_order row -> squad moves |
 | `Voice/VoiceBridge.lua` + client `Voice/VoiceCapture.lua` | no (`Logger`); the HTTP call is commented out; the `mcp-voice-bridge/` server the README describes is not in this repo | STT, LLM, TTS | nothing | park. It would need: an STT service and a TTS voice (fleet services, no key in the mod or repo), and the LLM call through the fleet's `claude-auth` proxy (`ANTHROPIC_BASE_URL=http://claude-auth.pow`, a tenant secret from the deployment, never a raw API key); the LLM's output = an rm-commander order (issue_order), so it reuses the order path above | voice line -> order row -> squad moves, recorded |
 
-Proposed order to bring things up: rides -> armour (turn
+Proposed order to bring things up: armour (turn
 `ARMOUR_CREWS` on) -> AT hunt -> patrol for idle squads -> in-game menu -> voice. Deletions can go first, in one change.
 
 ## Live results (2026-12-17, x86_64 Linux GPU host, native VU server on a private slot, vu-devenv `funbots-plugin-split`)

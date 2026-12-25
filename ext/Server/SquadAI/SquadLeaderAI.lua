@@ -22,17 +22,19 @@ SquadLeaderAI = class('SquadLeaderAI')
 --   rally    with the squad together and no enemy near, the leader puts a rally point down (cooldown)
 --   contact  away from the objective the squad fights as a squad (SquadAI/ContactDrill): base of fire, flank, fall
 --            back; reported (RMCommander:SquadReport 'contact', which sends a defending squad to help)
+--   ride     a long way to go and a transport near: the squad rides (SquadAI/Rides), the leader drives
 --   human-led squads: the bots follow the human squad leader, or carry out its SL marker (RealityMod's MarkerType)
 --
 -- Kits are roles: the leader takes the squad leader kit, the first member the medic kit, the second the automatic
 -- rifleman kit, the rest rifleman (ammo bags) - handed to RealityMod on every spawn (Executor/RMSpawn).
 --
--- Not ported yet (they need fun-bots internals the cross-mod API does not carry; docs/STATUS.md): vehicles (rides,
--- armour crews, wrecks, narrow passages) and the launcher hunt.
+-- Not ported yet (they need fun-bots internals the cross-mod API does not carry; docs/STATUS.md): armour crews
+-- and the launcher hunt.
 
 local LOG = '[SquadLeaderAI] '
 local m_Bots = require('SquadAI/Bots')
 local m_ContactDrill = require('SquadAI/ContactDrill')
+local m_Rides = require('SquadAI/Rides')
 
 local TICK = 0.5               -- game seconds between squad updates
 local ARRIVE = 8.0             -- metres: the leader is at the objective
@@ -274,6 +276,7 @@ function SquadLeaderAI:Release(p_Team, p_Squad)
 	s_State.Phase = 'idle'
 	s_State.Care = nil
 	s_State.Contact = nil
+	m_Rides:Drop(s_State, m_Bots:Now())
 	s_State.Placed = {}
 	s_State.Cmd = {}
 end
@@ -582,6 +585,7 @@ function SquadLeaderAI:_Update(p_State, p_Now)
 	local s_All, s_Alive = m_Bots:Members(p_State.Team, p_State.Squad)
 	local s_Human = _HumanLeader(p_State.Team, p_State.Squad)
 	if s_Human ~= nil then
+		if p_State.Ride ~= nil and #s_Alive > 0 and m_Rides:Update(p_State, s_Alive[1], s_Alive, nil, p_Now) then return end
 		if #s_Alive > 0 then self:_HumanLed(p_State, s_Human, s_Alive, p_Now) end
 		return
 	elseif p_State.HumanLed then
@@ -594,6 +598,7 @@ function SquadLeaderAI:_Update(p_State, p_Now)
 	end
 	if #s_Alive == 0 then
 		m_ContactDrill:Wiped(p_State, p_Now)
+		m_Rides:Drop(p_State, p_Now)
 		if s_Objective ~= nil and #s_All > 0 and not p_State.Done and p_State.Phase ~= 'hold' then _Report(p_State, 'failed', 'squad wiped out') end
 		if p_State.Phase ~= 'hold' then p_State.Phase = s_Objective and 'gather' or 'idle' end
 		p_State.Placed = {}
@@ -606,6 +611,9 @@ function SquadLeaderAI:_Update(p_State, p_Now)
 	if s_Leader == nil then return end
 	local s_LeaderPos = m_Bots:Pos(s_Leader)
 	local s_Target = Vec3(s_Objective.x, s_Objective.y or 0, s_Objective.z)
+
+	-- a ride before everything else: the driver keeps driving through contacts, nobody walks off while mounting
+	if m_Rides:Update(p_State, s_Leader, s_Alive, p_State.Phase ~= 'hold' and s_Target or nil, p_Now) then return end
 
 	if p_State.Phase == 'hold' then
 		p_State.Contact = nil

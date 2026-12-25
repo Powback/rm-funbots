@@ -49,6 +49,7 @@ local quiet = print
 print = function() end
 local Bots = require('SquadAI/Bots')
 local SL = require('SquadAI/SquadLeaderAI')
+EntityManager = { GetIterator = function() return { Next = function() end } end }
 MathUtils = { GetRandomInt = function() return 1 end }
 local logged = {}
 print = function(p_Line) logged[#logged + 1] = p_Line end

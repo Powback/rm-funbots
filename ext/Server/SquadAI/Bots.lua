@@ -7,6 +7,7 @@
 --   Bots:Members(team, squad)       the squad's bots (all, alive), sorted by player id
 --   Bots:Walk / Form / Follow / Hold / Release(state, player, ...)   one FunBots:Command for one bot
 --   Bots:Fire(state, player, targetId, seconds)   covering fire beside the bot's current command
+--   Bots:Enter / Drive / Exit(state, player, ...)   vehicles; Bots:Seat(player): the vehicle and seat it is in
 --   Bots:Status(id)                 the last FunBots:CommandStatus of a command sent from here
 --   Bots:State(player)              fun-bots' last FunBots:BotState row for the bot (state, how it moves, speed, whom
 --                                   it shoots at, ...: fields in fun-bots' BotStatePublisher), or nil
@@ -170,6 +171,26 @@ function Bots:Hold(p_State, p_Player)
 	local s_Cmd = p_State.Cmd[p_Player.id]
 	if s_Cmd ~= nil and s_Cmd.Kind == 'hold' then return end
 	return self:_Send(p_State, p_Player, 'hold')
+end
+
+---Into a vehicle it stands at (the first free seat, the wheel first), out of it, and to a point as its driver.
+function Bots:Enter(p_State, p_Player, p_VehicleId)
+	return self:_Send(p_State, p_Player, 'enter', nil, { vehicle = p_VehicleId })
+end
+
+function Bots:Exit(p_State, p_Player)
+	return self:_Send(p_State, p_Player, 'exit')
+end
+
+function Bots:Drive(p_State, p_Player, p_Target)
+	return self:_Send(p_State, p_Player, 'drive', p_Target)
+end
+
+---The vehicle a player sits in and the seat (0 = the driver's), or nil.
+function Bots:Seat(p_Player)
+	local s_Vehicle = p_Player.controlledControllable
+	if p_Player.soldier == nil or s_Vehicle == nil or s_Vehicle:Is('ServerSoldierEntity') then return nil end
+	return s_Vehicle, p_Player.controlledEntryId
 end
 
 ---Back to fun-bots' own AI.
