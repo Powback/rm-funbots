@@ -112,6 +112,7 @@ check(logs('mounting a vehicle') == 1, 'a far objective: a transport')
 check(truck.seats[0] and truck.seats[0].id == 1, 'the leader has the wheel')
 check(truck.seats[3] ~= nil, 'the vehicle is full')
 check(driving == nil, 'waits for the fifth')
+sent, done = {}, 0
 tick(16)
 check(driving ~= nil and driving.targetId == 1 and driving.x == 900 and logs('rolling with 4 aboard of 5') == 1, 'rolls with four')
 local walks = 0

@@ -133,6 +133,21 @@ p2.soldier.worldTransform.trans = V(117, 0, 3)
 p3.soldier.worldTransform.trans = V(114, 0, -3)
 tick(1)
 
+-- the squad stands in its leader's way (a corridor one soldier wide): everybody walks on by himself, then follows again
+p1.soldier.worldTransform.trans = V(118, 0, 0)
+p2.soldier.worldTransform.trans = V(119, 0, 0)
+tick(1)
+sent = {}
+tick(7)
+local onward = commands(function(c) return c.kind == 'move' and c.targetId ~= 1 and c.x == 200 end)
+check(#onward == 2, 'jam: the members walk to the objective themselves: ' .. #onward)
+p1.soldier.worldTransform.trans = V(125, 0, 0)
+p2.soldier.worldTransform.trans = V(130, 0, 0)
+p3.soldier.worldTransform.trans = V(131, 0, 0)
+sent = {}
+tick(13)
+check(#commands(function(c) return c.kind == 'follow' end) == 2, 'jam: over, on the trail again')
+
 -- at the objective: posts and done
 p1.soldier.worldTransform.trans = V(196, 0, 0)
 sent = {}
@@ -229,7 +244,7 @@ sent = {}
 fire('RMCommander:RMState', state())
 tick(9)
 for _, e in ipairs(sent) do check(e.name ~= 'RMCommander:AutoOrder', 'commander: yields to the human commander') end
-tick(141)
+tick(145)
 sent = {}
 fire('RMCommander:RMState', {
 	round = { state = 'InGame' },

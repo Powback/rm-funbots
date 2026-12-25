@@ -14,6 +14,7 @@ SquadLeaderAI = class('SquadLeaderAI')
 --            MOVE_FORMATION); a straggler is routed back to the leader; the leader paces the squad by the MEDIAN
 --            member distance: it halts above PACE_HALT m and walks on at PACE_GO m, or when the squad stops
 --            closing in (PACE_STALL: a stuck or fighting squad still gets there)
+--            leader blocked by its own squad in a corridor: everybody walks on by himself for a while
 --   engage   at the objective: the members take posts around it (attack: inside the flag radius, defend: a loose
 --            ring), the leader holds the middle; 'fob': the leader drops the crates and places the FOB
 --   hold     everybody holds (PreGame in main, after the round)
@@ -73,6 +74,10 @@ local CARE_RANGE = 2.2         -- metres: stand at the mate for revive / heal / 
 local HURT_BELOW = 45          -- HP: a mate below this gets the medic
 local REVIVE_WAIT = 4.0        -- seconds a bot lies down before a medic goes (RM: a human would call)
 local AMMO_LOW_MAGS = 1        -- spare magazines below which a rifleman resupplies the mate
+local JAM_SECONDS = 6.0        -- a walking leader that has not moved JAM_MOVE for this long, with a member within
+local JAM_MOVE = 1.5           -- JAM_RANGE metres of it: the squad stands in its own way (a narrow corridor)
+local JAM_RANGE = 3.0
+local JAM_FILE = 12.0          -- seconds every member then walks to the objective by itself
 local FROZEN_SECONDS = 45.0    -- a member that has somewhere to go and has not moved FROZEN_MOVE for this long is stuck
 local FROZEN_MOVE = 1.5        -- metres
 local STATUS_EVERY = 30.0      -- seconds between the per-squad log lines
@@ -535,6 +540,30 @@ function SquadLeaderAI:_Frozen(p_State, p_Leader, p_Alive, p_Now)
 	end
 end
 
+---Does the squad stand in its leader's way? Followers bunch up around a leader that halts and stand still themselves:
+---in a corridor one soldier wide those in front of it never move and it never passes. All of them then walk to the
+---objective for JAM_FILE seconds, the first ones clear the way, and follow again.
+---@return boolean true while they do
+local function _Jam(p_State, p_LeaderPos, p_Members, p_Halted, p_Now)
+	if p_Now < (p_State.FileUntil or 0) then return true end
+	local s_Anchor = p_State.JamAnchor
+	if p_Halted or s_Anchor == nil or m_Bots:Flat(s_Anchor.Pos, p_LeaderPos) > JAM_MOVE then
+		p_State.JamAnchor = { Pos = p_LeaderPos:Clone(), At = p_Now }
+		return false
+	end
+	if p_Now - s_Anchor.At < JAM_SECONDS then return false end
+	local s_Close = false
+	for _, l_Bot in ipairs(p_Members) do
+		s_Close = s_Close or m_Bots:Pos(l_Bot):Distance(p_LeaderPos) <= JAM_RANGE
+	end
+	if not s_Close then return false end
+	p_State.JamAnchor = nil
+	p_State.FileUntil = p_Now + JAM_FILE
+	_Log(string.format('squad %d/%d: in its own way at (%.0f, %.0f, %.0f), everybody walks on by himself', p_State.Team, p_State.Squad,
+		p_LeaderPos.x, p_LeaderPos.y, p_LeaderPos.z))
+	return true
+end
+
 ---The leader's pace on the move: true = halt now. p_State.WaitSince is set while it halts.
 local function _Pace(p_State, p_Median, p_Now)
 	if p_State.WaitSince == nil then
@@ -719,11 +748,20 @@ function SquadLeaderAI:_Update(p_State, p_Now)
 				end
 			end
 		end
+		local s_Members = {}
+		for _, l_Bot in ipairs(s_Alive) do
+			if l_Bot ~= s_Leader and l_Bot ~= s_Carer then s_Members[#s_Members + 1] = l_Bot end
+		end
+		local s_LeaderRow = m_Bots:State(s_Leader)
+		local s_Fighting = s_LeaderRow ~= nil and (m_Bots:Int(s_LeaderRow.s) ~= 0 or s_LeaderRow.st == 'Attacking')
+		local s_File = _Jam(p_State, s_LeaderPos, s_Members, p_State.WaitSince ~= nil or s_Fighting, p_Now)
 		for _, l_Bot in ipairs(s_Alive) do
 			if l_Bot ~= s_Leader and l_Bot ~= s_Carer then
 				local s_Distance = m_Bots:Flat(m_Bots:Pos(l_Bot), s_LeaderPos)
 				s_Distances[#s_Distances + 1] = s_Distance
-				if MOVE_FORMATION ~= 'wedge' then
+				if s_File and s_Distance <= FOLLOW_RANGE then
+					_WalkTo(p_State, l_Bot, s_Target, p_Now)
+				elseif MOVE_FORMATION ~= 'wedge' then
 					local s_MemberCmd = p_State.Cmd[l_Bot.id]
 					local s_Row = m_Bots:State(l_Bot)
 					-- a follower standing still away from the leader (fun-bots: no trail left to walk)
