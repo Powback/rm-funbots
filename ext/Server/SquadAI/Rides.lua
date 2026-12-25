@@ -92,6 +92,8 @@ function Rides:_Start(p_State, p_Leader, p_Alive, p_Target, p_Now)
 	local s_Vehicle, s_Distance = self:_Find(p_State, s_Pos, p_Now)
 	if s_Vehicle == nil then return false end
 	p_State.Care = nil
+	-- claimed at once: the other squads look for a vehicle in the same tick (eight once chose the same three)
+	self.m_Claims[s_Vehicle.instanceId] = { Key = p_State.Team .. ':' .. p_State.Squad, Until = p_Now + CLAIM }
 	p_State.Ride = { Vehicle = s_Vehicle, Id = s_Vehicle.instanceId, DriverId = p_Leader.id, Since = p_Now, Stage = 'mount', Walked = {}, Tried = {} }
 	_Log(p_State, string.format('mounting a vehicle %d m away for the %d m to the objective', math.floor(s_Distance), math.floor(s_Way)))
 	_Report(p_State, 'mount', 'mounting up', s_Pos)

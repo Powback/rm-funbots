@@ -77,9 +77,18 @@ function Bots:Alive(p_Player)
 	return p_Player ~= nil and p_Player.soldier ~= nil and p_Player.soldier.isAlive
 end
 
+---Where he is. In a vehicle that is the vehicle: his soldier's transform stays where he got in.
 function Bots:Pos(p_Player)
 	local s_Soldier = p_Player and p_Player.soldier
-	return s_Soldier and s_Soldier.worldTransform.trans or nil
+	if s_Soldier == nil then return nil end
+	local s_Vehicle = p_Player.controlledControllable
+	if s_Vehicle ~= nil then
+		local s_Ok, s_Pos = pcall(function()
+			return not s_Vehicle:Is('ServerSoldierEntity') and s_Vehicle.transform.trans or nil
+		end)
+		if s_Ok and s_Pos ~= nil then return s_Pos end
+	end
+	return s_Soldier.worldTransform.trans
 end
 
 ---Distance on the map (x/z): an objective's height is a flag's, the squad stands on whatever floor is there.
@@ -119,7 +128,7 @@ function Bots:EnemyNear(p_Team, p_Position, p_Range)
 	local s_Best, s_BestDistance = nil, p_Range
 	for _, l_Player in pairs(PlayerManager:GetPlayers()) do
 		if l_Player.teamId ~= p_Team and l_Player.teamId ~= 0 and self:Alive(l_Player) then
-			local s_D = l_Player.soldier.worldTransform.trans:Distance(p_Position)
+			local s_D = self:Pos(l_Player):Distance(p_Position)
 			if s_D <= s_BestDistance then s_Best, s_BestDistance = l_Player, s_D end
 		end
 	end

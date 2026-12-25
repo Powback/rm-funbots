@@ -138,6 +138,22 @@ local onward = false
 for _, e in ipairs(sent) do local c = e.args[1]; if e.name == 'FunBots:Command' and c.targetId == 1 and c.kind == 'move' and c.x == 900 then onward = true end end
 check(onward, 'on foot from there')
 
+-- two squads, one vehicle, the same tick: the second one walks
+player(11, 1, 2, 850, 5, true, true); player(12, 1, 2, 851, 5, true)
+player(21, 1, 3, 850, 9, true, true); player(22, 1, 3, 851, 9, true)
+truck.transform.trans = V(870, 0, 0)
+local before = logs('mounting a vehicle')
+SL:SetObjective(1, 2, { kind = 'attack', x = 1700, y = 0, z = 0, ref = 'C', orderId = 8 })
+SL:SetObjective(1, 3, { kind = 'attack', x = 1700, y = 0, z = 0, ref = 'C', orderId = 9 })
+tick(1)
+check(logs('mounting a vehicle') == before + 1, 'one vehicle, one squad')
+players[6].controlledControllable = truck
+check(Bots:Pos(players[6]).x == 870, 'in a vehicle a bot is where the vehicle is')
+players[6].controlledControllable = nil
+for i = 9, 6, -1 do players[i].soldier.isAlive = false; table.remove(players, i) end
+truck.seats = {}
+for i, l in ipairs(logged) do if l:find('squad 1/[23]:') then logged[i] = '' end end
+
 -- the driver dies on the way: everybody out; the squad order 'hold' ends a ride too; a vehicle without a route is left alone
 for i = 1, 5 do players[i].soldier.worldTransform.trans = V(i, 0, 0) end
 truck.transform.trans = V(20, 0, 0)

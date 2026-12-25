@@ -106,7 +106,7 @@ function CommanderAI:OnSquadReport(p_Team, p_Squad, p_Kind, p_Text, p_X, p_Y, p_
 			local _, s_Alive = m_Bots:Members(s_Team, s_PlanSquad)
 			local s_Leader = s_Alive[1]
 			if s_Leader ~= nil then
-				local s_Pos = s_Leader.soldier.worldTransform.trans
+				local s_Pos = m_Bots:Pos(s_Leader)
 				local s_D = math.sqrt((s_Pos.x - p_X) ^ 2 + (s_Pos.z - p_Z) ^ 2)
 				if s_D < s_BestDistance then s_Best, s_BestDistance = l_Key, s_D end
 			end
