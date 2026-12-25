@@ -262,5 +262,42 @@ check(auto[1] and auto[1].kind == 'attack' and auto[1].targetRef == 'B', 'comman
 check(auto[2] and auto[2].kind == 'defend' and auto[2].targetRef == 'A', 'commander: squad 2 defends A')
 check(SL:GetObjective(1, 2).kind == 'defend', 'commander: the squad leader AI has the objective at once')
 
+-- logistics: the FOB goes to the last squad of 3 whose leader has supplies (was at a main base), which stays until it
+-- is built; without supplies nobody is sent
+for _, q in ipairs(players) do q.squadId = 0 end
+for l_Squad = 1, 5 do
+	for l_Member = 1, (l_Squad == 5 and 1 or 3) do
+		player(200 + l_Squad * 10 + l_Member, 1, l_Squad, l_Squad == 3 and 3000 or 1000, l_Member, true, l_Member == 1)
+	end
+end
+local function plan(seconds, bases)
+	sent = {}
+	for _ = 1, math.floor(seconds / 4 + 0.5) do
+		local s_State = state()
+		s_State.bases = bases
+		fire('RMCommander:RMState', s_State)
+		tick(4)
+	end
+	local fobs = {}
+	for _, e in ipairs(sent) do
+		if e.name == 'RMCommander:AutoOrder' and e.args[1].team == 1 then
+			local o = e.args[1]
+			if o.targetRef:find('FOB', 1, true) then fobs[#fobs + 1] = o.targetId end
+		end
+	end
+	return fobs
+end
+local main = { { team = 1, name = 'Main', x = 3000, y = 0, z = 0 } }
+local fobs = plan(9, main)
+check(#fobs == 1 and fobs[1] == 3, 'logistics: the squad that has been at a main base')
+fire('RMCommander:LogisticsResult', 231.0, 'crates', true, '2 crates')
+fire('RMCommander:LogisticsResult', 231.0, 'fob', true, 'placed, building')
+for _, q in ipairs(players) do if q.squadId == 3 then q.soldier.worldTransform.trans = V(100, 0, 0) end end
+plan(60, main)
+check(SL:GetObjective(1, 3).kind == 'fob', 'logistics: stays while it is built')
+fire('RMCommander:LogisticsResult', 231.0, 'fob', true, 'built')
+fobs = plan(16, main)
+check(#fobs == 0 and SL:GetObjective(1, 3).kind ~= 'fob', 'logistics: no supplies, no FOB order')
+
 print = quiet
 print('PASS: gather follows, leader routed + members on its trail, leader halts for stragglers, stuck members reported once, renewed leader route, posts + done, role kits, auto order to the squad leader AI, sq-tagged UnitOrder, human order releases, commander yields then plans attack/defend')
