@@ -6,6 +6,7 @@
 --   Bots:IsBot(player)              fun-bots' bots are players without an online id
 --   Bots:Members(team, squad)       the squad's bots (all, alive), sorted by player id
 --   Bots:Walk / Form / Follow / Hold / Release(state, player, ...)   one FunBots:Command for one bot
+--   Bots:Fire(state, player, targetId, seconds)   covering fire beside the bot's current command
 --   Bots:Status(id)                 the last FunBots:CommandStatus of a command sent from here
 --   Bots:State(player)              fun-bots' last FunBots:BotState row for the bot (state, how it moves, speed, whom
 --                                   it shoots at, ...: fields in fun-bots' BotStatePublisher), or nil
@@ -140,8 +141,16 @@ function Bots:_Send(p_State, p_Player, p_Kind, p_Target, p_Extra)
 end
 
 ---Route a bot over the nav-mesh to p_Target (fun-bots routes, reroutes around stuck connections and holds there).
-function Bots:Walk(p_State, p_Player, p_Target)
-	return self:_Send(p_State, p_Player, 'move', p_Target)
+---p_Options: more fields of the command (cover, manoeuvre, pinned: fun-bots' BotCommands).
+function Bots:Walk(p_State, p_Player, p_Target, p_Options)
+	return self:_Send(p_State, p_Player, 'move', p_Target, p_Options)
+end
+
+---Covering fire at a player for some seconds. Not a movement: the bot keeps its current command.
+function Bots:Fire(p_State, p_Player, p_TargetId, p_Seconds)
+	self.m_Seq = self.m_Seq + 1
+	Events:Dispatch('FunBots:Command', { id = string.format('sq%d.%d', self:Int(p_State.OrderId or 0), self.m_Seq), team = p_State.Team,
+		targetKind = 'unit', targetId = p_Player.id, kind = 'fire', at = p_TargetId, seconds = p_Seconds, quiet = true })
 end
 
 ---Straight to a point a few metres away (a formation slot): no route.

@@ -20,19 +20,19 @@ SquadLeaderAI = class('SquadLeaderAI')
 --   care     a medic goes to a downed or badly hurt mate and revives / heals it; a rifleman resupplies a mate low
 --            on ammo (RealityMod's own functions, over RMCommander:* events)
 --   rally    with the squad together and no enemy near, the leader puts a rally point down (cooldown)
---   contact  an enemy near the leader away from the objective is reported (RMCommander:SquadReport 'contact', which
---            sends a defending squad to help); fun-bots' bots fight on their own while they move
+--   contact  away from the objective the squad fights as a squad (SquadAI/ContactDrill): base of fire, flank, fall
+--            back; reported (RMCommander:SquadReport 'contact', which sends a defending squad to help)
 --   human-led squads: the bots follow the human squad leader, or carry out its SL marker (RealityMod's MarkerType)
 --
 -- Kits are roles: the leader takes the squad leader kit, the first member the medic kit, the second the automatic
 -- rifleman kit, the rest rifleman (ammo bags) - handed to RealityMod on every spawn (Executor/RMSpawn).
 --
 -- Not ported yet (they need fun-bots internals the cross-mod API does not carry; docs/STATUS.md): vehicles (rides,
--- armour crews, wrecks, narrow passages), the contact drill (base of fire, flank, bounds, cover, fall back), the
--- launcher hunt and the frozen-member report.
+-- armour crews, wrecks, narrow passages) and the launcher hunt.
 
 local LOG = '[SquadLeaderAI] '
 local m_Bots = require('SquadAI/Bots')
+local m_ContactDrill = require('SquadAI/ContactDrill')
 
 local TICK = 0.5               -- game seconds between squad updates
 local ARRIVE = 8.0             -- metres: the leader is at the objective
@@ -71,9 +71,6 @@ local CARE_RANGE = 2.2         -- metres: stand at the mate for revive / heal / 
 local HURT_BELOW = 45          -- HP: a mate below this gets the medic
 local REVIVE_WAIT = 4.0        -- seconds a bot lies down before a medic goes (RM: a human would call)
 local AMMO_LOW_MAGS = 1        -- spare magazines below which a rifleman resupplies the mate
-local CONTACT_RANGE = 90.0     -- metres from the leader: an enemy this close is a contact
-local CONTACT_NEAR_OBJECTIVE = 70.0 -- metres: this close to the objective the fight is the objective
-local CONTACT_COOLDOWN = 40.0  -- seconds between two contact reports of one squad
 local FROZEN_SECONDS = 45.0    -- a member that has somewhere to go and has not moved FROZEN_MOVE for this long is stuck
 local FROZEN_MOVE = 1.5        -- metres
 local STATUS_EVERY = 30.0      -- seconds between the per-squad log lines
@@ -104,6 +101,7 @@ function SquadLeaderAI:__init()
 			l_State.Cmd[p_Player.id] = nil
 			l_State.Placed[p_Player.id] = nil
 			l_State.Anchors[p_Player.id] = nil
+			m_ContactDrill:Respawned(l_State, p_Player.id)
 		end
 	end)
 	Events:Subscribe('RMCommander:LogisticsResult', self, self.OnLogisticsResult)
@@ -120,7 +118,7 @@ local function _State(self, p_Team, p_Squad)
 	if s_State == nil then
 		s_State = { Team = m_Bots:Int(p_Team), Squad = m_Bots:Int(p_Squad), Objective = nil, Phase = 'idle', LeaderId = nil,
 			OrderId = nil, RallyAt = -1000.0, Placed = {}, Cmd = {}, Care = nil, GatherSince = nil, LastPlace = -1000.0,
-			Done = false, DownSince = {}, ContactAt = -1000.0, Anchors = {} }
+			Done = false, DownSince = {}, Anchors = {} }
 		self.m_Squads[s_Key] = s_State
 	end
 	return s_State
@@ -213,7 +211,7 @@ end
 function SquadLeaderAI:_HumanLed(p_State, p_Human, p_Alive, p_Now)
 	if not p_State.HumanLed then
 		p_State.HumanLed = true
-		p_State.Objective, p_State.Phase, p_State.Care = nil, 'idle', nil
+		p_State.Objective, p_State.Phase, p_State.Care, p_State.Contact = nil, 'idle', nil, nil
 		_Log(string.format('squad %d/%d: led by the human %s', p_State.Team, p_State.Squad, tostring(p_Human.name)))
 	end
 	local s_Order = p_State.SLOrder
@@ -275,6 +273,7 @@ function SquadLeaderAI:Release(p_Team, p_Squad)
 	s_State.OrderId = nil
 	s_State.Phase = 'idle'
 	s_State.Care = nil
+	s_State.Contact = nil
 	s_State.Placed = {}
 	s_State.Cmd = {}
 end
@@ -450,21 +449,6 @@ function SquadLeaderAI:_Rally(p_State, p_Leader, p_Alive, p_Now)
 	Events:Dispatch('RMCommander:PlaceRally', p_Leader.id)
 end
 
----An enemy near the leader, away from the objective: reported once per CONTACT_COOLDOWN (CommanderAI sends a
----defending squad to help). The squad itself goes on: fun-bots' bots fight on the move.
-function SquadLeaderAI:_Contact(p_State, p_Leader, p_Target, p_Now)
-	if p_Now - p_State.ContactAt < CONTACT_COOLDOWN then return end
-	local s_Pos = m_Bots:Pos(p_Leader)
-	if p_Target ~= nil and m_Bots:Flat(s_Pos, p_Target) < CONTACT_NEAR_OBJECTIVE then return end
-	local s_Enemy, s_Distance = m_Bots:EnemyNear(p_State.Team, s_Pos, CONTACT_RANGE)
-	if s_Enemy == nil then return end
-	p_State.ContactAt = p_Now
-	local s_EnemyPos = m_Bots:Pos(s_Enemy)
-	_Log(string.format('squad %d/%d: CONTACT %s %d m from %s at (%d, %d)', p_State.Team, p_State.Squad, tostring(s_Enemy.name),
-		math.floor(s_Distance), p_Leader.name, math.floor(s_EnemyPos.x), math.floor(s_EnemyPos.z)))
-	_SquadReport(p_State, 'contact', 'contact, enemy ' .. math.floor(s_Distance) .. ' m', s_EnemyPos)
-end
-
 ---The median of a list of numbers (0 for none).
 local function _Median(p_Values)
 	if #p_Values == 0 then return 0.0 end
@@ -609,6 +593,7 @@ function SquadLeaderAI:_Update(p_State, p_Now)
 		_Log(string.format('squad %d/%d: no human squad leader any more', p_State.Team, p_State.Squad))
 	end
 	if #s_Alive == 0 then
+		m_ContactDrill:Wiped(p_State, p_Now)
 		if s_Objective ~= nil and #s_All > 0 and not p_State.Done and p_State.Phase ~= 'hold' then _Report(p_State, 'failed', 'squad wiped out') end
 		if p_State.Phase ~= 'hold' then p_State.Phase = s_Objective and 'gather' or 'idle' end
 		p_State.Placed = {}
@@ -623,6 +608,7 @@ function SquadLeaderAI:_Update(p_State, p_Now)
 	local s_Target = Vec3(s_Objective.x, s_Objective.y or 0, s_Objective.z)
 
 	if p_State.Phase == 'hold' then
+		p_State.Contact = nil
 		for _, l_Bot in ipairs(s_Alive) do m_Bots:Hold(p_State, l_Bot) end
 		_Report(p_State, 'done', 'holding')
 		return
@@ -632,7 +618,11 @@ function SquadLeaderAI:_Update(p_State, p_Now)
 	self:_Care(p_State, s_Leader, s_All, s_Alive, p_Now)
 	local s_Carer = p_State.Care and p_State.Care.Carer or nil
 	self:_Frozen(p_State, s_Leader, s_Alive, p_Now)
-	self:_Contact(p_State, s_Leader, s_Target, p_Now)
+	if m_ContactDrill:Update(p_State, s_Leader, s_Alive, s_Target, s_Carer,
+		function(p_Bot) return _Kit(self, p_Bot):lower():find('automatic') ~= nil end, p_Now) then
+		self:_Rally(p_State, s_Leader, s_Alive, p_Now)
+		return
+	end
 
 	if p_State.Phase == 'gather' then
 		p_State.GatherSince = p_State.GatherSince or p_Now
