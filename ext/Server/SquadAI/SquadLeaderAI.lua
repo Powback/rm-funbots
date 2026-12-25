@@ -70,7 +70,9 @@ local PACE_STALL = 8.0         -- seconds without the median getting 2 m smaller
 local PACE_COOLDOWN = 10.0     -- seconds the leader walks after a stalled halt before it may halt again
 local RALLY_COOLDOWN = 150.0   -- RealityMod's rallyPointCooldownTimer
 local RALLY_ENEMY_RANGE = 55.0 -- RM refuses with an enemy within 50 m
-local CARE_RANGE = 2.2         -- metres: stand at the mate for revive / heal / ammo
+local CARE_RANGE = 2.2         -- metres: stand at the mate for heal / ammo (RealityMod: 2.5)
+local REVIVE_RANGE = 3.8       -- metres: ... for a revive (RealityMod: 4)
+local CARE_NEAR = 1.5          -- metres: how close the carer walks (a move ends 3 m short: no carer ever got into range)
 local HURT_BELOW = 45          -- HP: a mate below this gets the medic
 local REVIVE_WAIT = 4.0        -- seconds a bot lies down before a medic goes (RM: a human would call)
 local AMMO_LOW_MAGS = 1        -- spare magazines below which a rifleman resupplies the mate
@@ -379,10 +381,11 @@ function SquadLeaderAI:_Care(p_State, p_Leader, p_All, p_Alive, p_Now)
 			p_State.Placed[s_Carer.id] = nil -- it gets a fresh position
 			return
 		end
-		if s_CarerPos:Distance(s_TargetPos) > CARE_RANGE then
+		if s_CarerPos:Distance(s_TargetPos) > (s_Care.What == 'revive' and REVIVE_RANGE or CARE_RANGE) then
 			if p_Now - (s_Care.Walked or -1000.0) > 6.0 then
 				s_Care.Walked = p_Now
-				m_Bots:Walk(p_State, s_Carer, s_TargetPos)
+				-- on through a firefight: a medic that stops at every enemy comes too late
+				m_Bots:Walk(p_State, s_Carer, s_TargetPos:Clone(), { near = CARE_NEAR, manoeuvre = true, pinned = true })
 			end
 		else
 			m_Bots:Hold(p_State, s_Carer)

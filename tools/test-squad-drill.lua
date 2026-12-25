@@ -167,6 +167,23 @@ s_Enemy.soldier.worldTransform.trans = V(390, 0, 0)
 sent, shoots = {}, { [1] = 99 }
 tick(100)
 check(squadReport('contact') == 0, 'no drill next to the objective')
+
+-- a mate is down: the medic goes right up to it, on through a firefight, and revives it within RealityMod's reach
+shoots, sent = {}, {}
+local s_Down = players[4]
+s_Down.corpse = { isManDown = true, isDead = false, worldTransform = { trans = V(355, 0, 0) } }
+s_Down.soldier = nil
+tick(6)
+c = last(2)
+check(c.kind == 'move' and c.x == 355 and c.near == 1.5 and c.manoeuvre and c.pinned, 'the medic walks to the downed mate')
+local function revives()
+	local n = 0
+	for _, e in ipairs(sent) do if e.name == 'RMCommander:Revive' and e.args[1] == 2 and e.args[2] == 4 then n = n + 1 end end
+	return n
+end
+check(revives() == 0, 'not from afar')
+at(players[2], 351.5); tick(1)
+check(revives() >= 1, 'revives from 3.5 m')
 for _, l_Line in ipairs(logged) do check(not l_Line:find('ERROR', 1, true), l_Line) end
 print = quiet
-print('PASS: base of fire (from position, cover, covering fire), bounds, flank on either side, assault, stragglers without a role, 50 s limit, 40 s cooldown, covering fire is no sighting, fall back, no drill within 70 m of the objective')
+print('PASS: base of fire (from position, cover, covering fire), bounds, flank on either side, assault, stragglers without a role, 50 s limit, 40 s cooldown, covering fire is no sighting, fall back, no drill within 70 m of the objective; the medic gets to a downed mate')
