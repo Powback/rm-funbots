@@ -74,6 +74,8 @@ local AMMO_LOW_MAGS = 1        -- spare magazines below which a rifleman resuppl
 local CONTACT_RANGE = 90.0     -- metres from the leader: an enemy this close is a contact
 local CONTACT_NEAR_OBJECTIVE = 70.0 -- metres: this close to the objective the fight is the objective
 local CONTACT_COOLDOWN = 40.0  -- seconds between two contact reports of one squad
+local FROZEN_SECONDS = 45.0    -- a member that has somewhere to go and has not moved FROZEN_MOVE for this long is stuck
+local FROZEN_MOVE = 1.5        -- metres
 local STATUS_EVERY = 30.0      -- seconds between the per-squad log lines
 local TRACE_EVERY = 5.0        -- seconds between the per-member trace lines of a moving squad (fun-bots' BotState)
 
@@ -101,6 +103,7 @@ function SquadLeaderAI:__init()
 		for _, l_State in pairs(p_Self.m_Squads) do
 			l_State.Cmd[p_Player.id] = nil
 			l_State.Placed[p_Player.id] = nil
+			l_State.Anchors[p_Player.id] = nil
 		end
 	end)
 	Events:Subscribe('RMCommander:LogisticsResult', self, self.OnLogisticsResult)
@@ -117,7 +120,7 @@ local function _State(self, p_Team, p_Squad)
 	if s_State == nil then
 		s_State = { Team = m_Bots:Int(p_Team), Squad = m_Bots:Int(p_Squad), Objective = nil, Phase = 'idle', LeaderId = nil,
 			OrderId = nil, RallyAt = -1000.0, Placed = {}, Cmd = {}, Care = nil, GatherSince = nil, LastPlace = -1000.0,
-			Done = false, DownSince = {}, ContactAt = -1000.0 }
+			Done = false, DownSince = {}, ContactAt = -1000.0, Anchors = {} }
 		self.m_Squads[s_Key] = s_State
 	end
 	return s_State
@@ -495,6 +498,56 @@ local function _WalkTo(p_State, p_Bot, p_Spot, p_Now)
 	end
 end
 
+---Has this bot somewhere to go that it is not at? A routed one until fun-bots says 'done' (that is as near as the mesh
+---gets), a follower while its leader is out of the range at which followers stand.
+local function _Pending(p_State, p_Bot, p_Pos)
+	local s_Cmd = p_State.Cmd[p_Bot.id]
+	if s_Cmd == nil then return false end
+	if s_Cmd.Kind == 'move' then
+		return s_Cmd.Target ~= nil and m_Bots:Flat(p_Pos, s_Cmd.Target) > 3.0 and m_Bots:Status(s_Cmd.Id) ~= 'done'
+	elseif s_Cmd.Kind == 'follow' then
+		local s_Leader = PlayerManager:GetPlayerById(s_Cmd.Leader)
+		return m_Bots:Alive(s_Leader) and m_Bots:Flat(p_Pos, m_Bots:Pos(s_Leader)) > REJOIN_RANGE
+	end
+	return false
+end
+
+---The stuck-member check. A member with somewhere to go that has not moved FROZEN_MOVE in FROZEN_SECONDS: a follower is
+---routed to its leader over the mesh (following has no route of its own); anything else is REPORTED with its spot, once
+---per spot, never respawned: killing it hid mesh defects at a ticket each. fun-bots' own check gives up a connection
+---without progress after 8 s and holds the bot after 3 reroutes; this one sees what is left standing after that, and
+---the members no route ever came for. A bot in a firefight or in a vehicle stands on purpose.
+function SquadLeaderAI:_Frozen(p_State, p_Leader, p_Alive, p_Now)
+	for _, l_Bot in ipairs(p_Alive) do
+		local s_Pos = m_Bots:Pos(l_Bot)
+		local s_Row = m_Bots:State(l_Bot)
+		local s_Busy = s_Row ~= nil and (m_Bots:Int(s_Row.s) ~= 0 or s_Row.st == 'Attacking' or s_Row.mv == 'vehicle')
+		local s_Anchor = p_State.Anchors[l_Bot.id]
+		if s_Busy or not _Pending(p_State, l_Bot, s_Pos) then
+			p_State.Anchors[l_Bot.id] = nil
+		elseif s_Anchor == nil or m_Bots:Flat(s_Anchor.Pos, s_Pos) > FROZEN_MOVE then
+			p_State.Anchors[l_Bot.id] = { Pos = s_Pos:Clone(), At = p_Now }
+		elseif not s_Anchor.Reported and p_Now - s_Anchor.At > FROZEN_SECONDS then
+			local s_Cmd = p_State.Cmd[l_Bot.id]
+			if s_Cmd.Kind == 'follow' and not s_Anchor.Nudged then
+				s_Anchor.Nudged, s_Anchor.At = true, p_Now
+				local s_LeaderPos = m_Bots:Pos(p_Leader)
+				_Log(string.format('squad %d/%d: %s frozen following at (%.0f,%.0f,%.0f), the leader %.0f m away: routed to it over the mesh',
+					p_State.Team, p_State.Squad, l_Bot.name, s_Pos.x, s_Pos.y, s_Pos.z, m_Bots:Flat(s_Pos, s_LeaderPos)))
+				m_Bots:Walk(p_State, l_Bot, s_LeaderPos:Clone())
+			else
+				s_Anchor.Reported = true
+				local s_Status, s_Note = m_Bots:Status(s_Cmd.Id)
+				local s_Text = string.format('%s frozen at (%.0f,%.0f,%.0f) for %.0f s, %s, %s way-points left, its goal %.0f m away (%s %s)',
+					l_Bot.name, s_Pos.x, s_Pos.y, s_Pos.z, p_Now - s_Anchor.At, s_Cmd.Kind, s_Row and tostring(m_Bots:Int(s_Row.n)) or '?',
+					m_Bots:Flat(s_Pos, s_Cmd.Target or m_Bots:Pos(p_Leader)), tostring(s_Status), tostring(s_Note))
+				_Log(string.format('squad %d/%d: %s', p_State.Team, p_State.Squad, s_Text))
+				_SquadReport(p_State, 'frozen', s_Text, s_Pos)
+			end
+		end
+	end
+end
+
 ---The leader's pace on the move: true = halt now. p_State.WaitSince is set while it halts.
 local function _Pace(p_State, p_Median, p_Now)
 	if p_State.WaitSince == nil then
@@ -578,6 +631,7 @@ function SquadLeaderAI:_Update(p_State, p_Now)
 	-- care runs beside the phase; the carer is out of the formation while it works
 	self:_Care(p_State, s_Leader, s_All, s_Alive, p_Now)
 	local s_Carer = p_State.Care and p_State.Care.Carer or nil
+	self:_Frozen(p_State, s_Leader, s_Alive, p_Now)
 	self:_Contact(p_State, s_Leader, s_Target, p_Now)
 
 	if p_State.Phase == 'gather' then

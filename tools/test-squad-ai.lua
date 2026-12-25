@@ -161,6 +161,37 @@ tick(2)
 check(#commands(function(c) return c.kind == 'move' and c.targetId == 31 and c.x == -300 end) == 1, 'gather: together, the leader leads to the objective')
 for _, q in ipairs({ q1, q2, q3, q4 }) do q.squadId = 0 end
 
+-- stuck members: reported once per spot, never killed; a follower is routed to its leader first
+local f1 = player(41, 1, 5, 500, 0, true, true)
+local f2 = player(42, 1, 5, 503, 0, true) -- follows, then its leader walks off without it
+local f3 = player(43, 1, 5, 504, 0, true) -- the same, but in a firefight
+SL:SetObjective(1, 5, { kind = 'attack', x = 900, y = 0, z = 0, ref = 'F', orderId = 31 })
+tick(3) -- together, moving out
+f1.soldier.worldTransform.trans = V(520, 0, 0)
+local function frozen(name)
+	local s_N, s_Text = 0, nil
+	for _, e in ipairs(sent) do
+		if e.name == 'RMCommander:SquadReport' and e.args[3] == 'frozen' and e.args[4]:find(name .. ' frozen', 1, true) then s_N, s_Text = s_N + 1, e.args[4] end
+	end
+	return s_N, s_Text
+end
+sent = {}
+for _ = 1, 40 do
+	fire('FunBots:BotState', { { p = 41, st = 'Moving', mv = 'command', s = 0, n = 5, v = 0 },
+		{ p = 42, st = 'Moving', mv = 'follow', f = 41, s = 0, n = 3, v = 3 }, { p = 43, st = 'Attacking', mv = 'follow', f = 41, s = 9, n = 3, v = 0 } })
+	tick(4)
+end
+check(#commands(function(c) return c.kind == 'move' and c.targetId == 42 and c.x == 520 end) >= 1, 'frozen: a follower that stands is routed to its leader')
+local s_Count, s_Text = frozen('P42')
+check(s_Count == 1 and s_Text:find('(503,0,0)', 1, true) ~= nil, 'frozen: still standing there, reported once: ' .. s_Count)
+check(frozen('P41') == 1, 'frozen: the leader with a route it does not walk is reported')
+check(frozen('P43') == 0, 'frozen: a member in a firefight is left alone')
+f2.soldier.worldTransform.trans = V(510, 0, 0)
+sent = {}
+for _ = 1, 5 do tick(4) end
+check(frozen('P42') == 0, 'frozen: moved, watched afresh')
+for _, q in ipairs({ f1, f2, f3 }) do q.squadId = 0 end
+
 -- kits by role
 check(SL:KitFor(1, 1, 1) == 'SquadLeader' and SL:KitFor(2, 1, 1) == 'Medic' and SL:KitFor(3, 1, 1) == 'AutomaticRifleman', 'kits by squad role')
 
@@ -217,4 +248,4 @@ check(auto[2] and auto[2].kind == 'defend' and auto[2].targetRef == 'A', 'comman
 check(SL:GetObjective(1, 2).kind == 'defend', 'commander: the squad leader AI has the objective at once')
 
 print = quiet
-print('PASS: gather follows, leader routed + members on its trail, leader halts for stragglers, renewed leader route, posts + done, role kits, auto order to the squad leader AI, sq-tagged UnitOrder, human order releases, commander yields then plans attack/defend')
+print('PASS: gather follows, leader routed + members on its trail, leader halts for stragglers, stuck members reported once, renewed leader route, posts + done, role kits, auto order to the squad leader AI, sq-tagged UnitOrder, human order releases, commander yields then plans attack/defend')
