@@ -10,7 +10,8 @@
 --   FunBots:BotLoadout (pid, summary)    -> one log line per distinct kit + loadout
 --
 -- RealityMod's kits hand out gadgets under asset names fun-bots lists under other names: they go to fun-bots as
--- weapon aliases (FunBots:WeaponAliases), and its armour has a driver without a gun (FunBots:VehicleSeats), both sent on load and again whenever fun-bots (re)loads (FunBots:Ready).
+-- weapon aliases (FunBots:WeaponAliases), and its armour has a driver without a gun (FunBots:VehicleSeats).
+-- fun-bots fills squads of four: RealityMod's are bigger (FunBots:SquadSize). All sent on load and again whenever fun-bots (re)loads (FunBots:Ready).
 
 local LOG = '[CommanderExecutor] '
 
@@ -30,6 +31,9 @@ local WEAPON_ALIASES = { MedicBag = 'Medkit', Defibrillator = 'Defib', AmmoBag =
 local CREW_SEATS = { 0, 1, 2 }
 local ARMOUR = { 'LAV25', 'LAV25_Paradrop', 'BTR90', 'BMP2', 'BMP2_Paradrop', 'T90', 'M1Abrams' }
 
+-- RealityMod's squads have 8 places: one is left for a human squad leader
+local SQUAD_SIZE = 7
+
 local RMSpawn = class('RMSpawn')
 
 function RMSpawn:__init()
@@ -48,6 +52,7 @@ end
 
 function RMSpawn:SendSetup()
 	Events:Dispatch('FunBots:WeaponAliases', WEAPON_ALIASES)
+	Events:Dispatch('FunBots:SquadSize', SQUAD_SIZE)
 	for _, l_Name in ipairs(ARMOUR) do Events:Dispatch('FunBots:VehicleSeats', l_Name, CREW_SEATS) end
 end
 

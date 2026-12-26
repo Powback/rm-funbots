@@ -6,7 +6,8 @@
 --              foot like any other and looks again now and then (a crew without a tank is no use standing around)
 --   mount      the crew puts the Crewman kit on, walks to the vehicle and gets in
 --   drive      to STANDOFF metres from the objective
---   overwatch  stands there; fun-bots' bots fire from their seats at whatever they see
+--   overwatch  stands there; fun-bots' bots fire from their seats at whatever they see. Nobody to fire at for IDLE
+--              seconds: closer by STEP metres, down to CLOSEST
 --   leave      other orders, or the vehicle can't go on: everybody out, one per tick, the driver last, key handed back
 --
 -- The crew is the leader and CREW - 1 others; the rest of the squad goes to the objective on foot.
@@ -17,6 +18,9 @@ local m_Bots = require('SquadAI/Bots')
 local KIT = 'Crewman'
 local CREW = 3                 -- driver, gunner, commander
 local STANDOFF = 110.0         -- metres from the objective where it stops
+local IDLE = 75.0              -- seconds without a target in position: closer in (a tank once stood 6 minutes for nothing)
+local STEP = 30.0              -- metres...
+local CLOSEST = 50.0           -- ...down to this far from the objective
 local FIND_RANGE = 500.0       -- metres: a vehicle this close to the leader is fetched
 local FIND_EVERY = 15.0        -- seconds between two looks for it
 local ENEMY_RANGE = 60.0       -- metres: no enemy this close to it
@@ -126,7 +130,7 @@ function Armour:_Start(p_State, p_Name, p_Leader, p_Alive, p_Now)
 		end
 	end
 	p_State.Armour = { Name = p_Name, Vehicle = s_Vehicle, Id = s_Vehicle.instanceId, Crew = s_Crew, Stage = 'claim', Since = p_Now,
-		KitAt = {}, Walked = {}, Tried = {}, Fails = 0 }
+		KitAt = {}, Walked = {}, Tried = {}, Fails = 0, Near = STANDOFF }
 	_Log(p_State, string.format('%d of the squad to crew the %s %d m away', s_Count, p_Name, math.floor(s_Distance)))
 	Events:Dispatch('RMCommander:ClaimVehicle', p_Leader.id, p_Name)
 	return self:_Claim(p_State, p_State.Armour, s_Pos, p_Now)
@@ -181,16 +185,32 @@ function Armour:_Mount(p_State, p_Armour, p_Crew, p_Kit, p_Here, p_Now)
 	end
 end
 
----The driver's way to the stand-off, again when the objective moved.
-function Armour:_Drive(p_State, p_Armour, p_Driver, p_Here, p_Target, p_Now)
+---Does one of the crew have a target?
+local function _Fights(p_Crew)
+	for _, l_Bot in ipairs(p_Crew) do
+		local s_Row = m_Bots:State(l_Bot)
+		if s_Row ~= nil and (tonumber(s_Row.s) or 0) ~= 0 then return true end
+	end
+	return false
+end
+
+---The driver's way to the stand-off, again when the objective moved, and closer when there is nobody to fire at.
+function Armour:_Drive(p_State, p_Armour, p_Driver, p_Crew, p_Here, p_Target, p_Now)
 	if p_Armour.Target ~= nil and m_Bots:Flat(p_Armour.Target, p_Target) > RETARGET then
 		p_Armour.Stage, p_Armour.Command, p_Armour.Fails, p_Armour.RetryAt = 'drive', nil, 0, nil
+		p_Armour.Near, p_Armour.NoCloser = STANDOFF, nil
 	end
-	if p_Armour.Stage == 'overwatch' then return end
+	if p_Armour.Stage == 'overwatch' then
+		if _Fights(p_Crew) then p_Armour.Since = p_Now end
+		if p_Armour.NoCloser or p_Armour.Near <= CLOSEST or p_Now - p_Armour.Since < IDLE then return end
+		p_Armour.Near = math.max(CLOSEST, math.min(p_Armour.Near, m_Bots:Flat(p_Here, p_Target)) - STEP)
+		p_Armour.Stage, p_Armour.Command, p_Armour.Fails, p_Armour.RetryAt = 'drive', nil, 0, nil
+		_Log(p_State, string.format('nobody to fire at, the %s goes to %d m', p_Armour.Name, math.floor(p_Armour.Near)))
+	end
 	if p_Armour.Command == nil then
 		if p_Now < (p_Armour.RetryAt or 0) then return end
 		p_Armour.Target = p_Target
-		p_Armour.Command = m_Bots:Drive(p_State, p_Driver, p_Target, STANDOFF)
+		p_Armour.Command = m_Bots:Drive(p_State, p_Driver, p_Target, p_Armour.Near)
 		return
 	end
 	local s_Status, s_Note = m_Bots:Status(p_Armour.Command)
@@ -198,7 +218,8 @@ function Armour:_Drive(p_State, p_Armour, p_Driver, p_Here, p_Target, p_Now)
 	local s_Left = m_Bots:Flat(p_Here, p_Target)
 	p_Armour.Fails = s_Status == 'failed' and p_Armour.Fails + 1 or 0
 	if s_Status == 'done' or (p_Armour.Fails >= DRIVE_TRIES and s_Left <= FIGHT_FROM) then
-		p_Armour.Stage = 'overwatch'
+		p_Armour.Stage, p_Armour.Since = 'overwatch', p_Now
+		p_Armour.NoCloser = s_Status == 'failed' or nil
 		_Log(p_State, string.format('the %s stands %d m from the objective (%s)', p_Armour.Name, math.floor(s_Left), tostring(s_Note)))
 		_Report(p_State, 'overwatch', p_Armour.Name .. ' in position', p_Here)
 	elseif p_Armour.Fails >= DRIVE_TRIES then
@@ -273,7 +294,7 @@ function Armour:Update(p_State, p_Objective, p_Leader, p_Alive, p_Target, p_Kit,
 	if s_Armour.Stage == 'mount' then
 		self:_Mount(p_State, s_Armour, s_Crew, p_Kit, s_Here, p_Now)
 	else
-		self:_Drive(p_State, s_Armour, s_Driver, s_Here, p_Target, p_Now)
+		self:_Drive(p_State, s_Armour, s_Driver, s_Crew, s_Here, p_Target, p_Now)
 	end
 	-- the others, and a crew member that lost its seat: on foot to the objective
 	local s_Index = 0

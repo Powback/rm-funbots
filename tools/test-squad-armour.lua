@@ -152,6 +152,21 @@ tank.transform.trans = V(800, 0, 0)
 fire('FunBots:CommandStatus', driving.id, 'done', '100 m from the point')
 run(20)
 check(logs('stands 100 m from the objective') == 1 and drives == 1 and #exits == 0)
+-- a gunner with a target: it stays. Nobody to fire at for 75 s: closer; not when the road ends there
+for _ = 1, 100 do fire('FunBots:BotState', { { p = 6, s = 99 } }); run(1) end
+check(drives == 1, 'fights: stays in position')
+run(80)
+check(drives == 2 and driving.near == 70 and driving.x == 900, 'nobody to fire at: closer, ' .. tostring(driving.near))
+fire('FunBots:CommandStatus', driving.id, 'done', '70 m from the point')
+tank.transform.trans = V(830, 0, 0)
+run(80)
+check(drives == 3 and driving.near == 50, 'and closer')
+for _ = 1, 3 do fire('FunBots:CommandStatus', driving.id, 'failed', 'only 2 m closer than here'); run(11) end
+local s_Drives = drives
+run(200)
+check(drives == s_Drives and #exits == 0, 'as near as it gets: stays')
+tank.transform.trans = V(800, 0, 0)
+drives = 1
 -- the next flag: on from there
 SL:SetObjective(1, 1, { kind = 'attack', x = 1500, y = 0, z = 0, ref = 'B', orderId = 7, armour = 'T90' })
 run(2)

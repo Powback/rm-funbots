@@ -119,6 +119,17 @@ tick(1)
 check(#commands(function(c) return c.kind == 'follow' end) == 2, 'move: caught-up members follow the trail again')
 check(#commands(function(c) return c.kind == 'move' and c.targetId == 1 end) == 1, 'move: the leader walks on after the halt')
 
+-- no halt where a bot of another squad is stuck behind the leader (the end of a gangway)
+player(77, 1, 5, 121, 0, true)
+p1.soldier.worldTransform.trans = V(120, 0, 0)
+fire('FunBots:BotState', { { p = 77, st = 'Moving', mv = 'command', s = 0, n = 5, v = 0, stk = 4.0 } })
+sent = {}
+tick(2)
+check(#commands(function(c) return c.kind == 'hold' and c.targetId == 1 end) == 0, 'pace: does not keep another squad in a passage')
+table.remove(players)
+p1.soldier.worldTransform.trans = V(80, 0, 0)
+tick(12)
+
 -- a squad that stops closing in (stuck, fighting): the leader walks on after PACE_STALL s and does not halt again at once
 p1.soldier.worldTransform.trans = V(120, 0, 0)
 sent = {}

@@ -29,6 +29,7 @@ local HALT_MAX = 6.0            -- seconds until the squad gets out of a vehicle
 local RETARGET = 20.0           -- metres the objective moved: a new route
 local RIDE_RETRY = 120.0        -- seconds after a ride before the squad looks for a vehicle again
 local AVOID = 420.0             -- seconds a vehicle that did not work out is left alone
+local STUCK_MOVED = 15.0       -- metres: somebody moved a vehicle that was stuck
 local STRAY_TRIES = 5         -- times a bot in some vehicle is told to get out before the squad goes on without it
 local CLAIM = 120.0             -- seconds a squad's claim on a vehicle holds (renewed while it rides)
 
@@ -40,8 +41,9 @@ local Rides = class('Rides')
 
 function Rides:__init()
 	self.m_Claims = {} -- vehicle instanceId -> { Key = "team:squad", Until }: four leaders once walked to one Humvee
-	self.m_Avoid = {}  -- vehicle instanceId -> until
-	Events:Subscribe('Level:Destroy', self, function(p_Self) p_Self.m_Claims, p_Self.m_Avoid = {}, {} end)
+	self.m_Avoid = {}  -- vehicle instanceId -> { Until, Pos = where it got stuck, or nil }
+	self.m_Ends = {}   -- { X, Z, Left }: the drivable ground ends Left metres from the objective at X, Z
+	Events:Subscribe('Level:Destroy', self, function(p_Self) p_Self.m_Claims, p_Self.m_Avoid, p_Self.m_Ends = {}, {}, {} end)
 end
 
 local function _Log(p_State, p_Text)
@@ -61,6 +63,34 @@ function Rides:IsTransport(p_Type)
 	return false
 end
 
+---A vehicle that got stuck is no use until somebody moved it: three squads in turn took one that stood against a wall.
+function Rides:_Avoided(p_Id, p_Position, p_Now)
+	local s_Avoid = self.m_Avoid[p_Id]
+	if s_Avoid == nil then return false end
+	if s_Avoid.Pos ~= nil and s_Avoid.Pos:Distance(p_Position) < STUCK_MOVED then return true end
+	return s_Avoid.Pos == nil and p_Now < s_Avoid.Until
+end
+
+---How far from an objective the drivable ground ends, learned from the first drive there (0: not known).
+function Rides:_Learn(p_Target, p_Note)
+	local s_Left = tonumber(tostring(p_Note):match('ends (%d+) m from the objective'))
+	if s_Left == nil then return end
+	for _, l_End in ipairs(self.m_Ends) do
+		if math.abs(l_End.X - p_Target.x) + math.abs(l_End.Z - p_Target.z) < RETARGET then
+			l_End.Left = s_Left
+			return
+		end
+	end
+	self.m_Ends[#self.m_Ends + 1] = { X = p_Target.x, Z = p_Target.z, Left = s_Left }
+end
+
+function Rides:_Left(p_Target)
+	for _, l_End in ipairs(self.m_Ends) do
+		if math.abs(l_End.X - p_Target.x) + math.abs(l_End.Z - p_Target.z) < RETARGET then return l_End.Left end
+	end
+	return 0
+end
+
 ---The nearest transport with a free wheel and another seat, not another squad's, no enemy near it.
 function Rides:_Find(p_State, p_Position, p_Now)
 	local s_Key = p_State.Team .. ':' .. p_State.Squad
@@ -73,7 +103,7 @@ function Rides:_Find(p_State, p_Position, p_Now)
 			local s_Id = s_Vehicle.instanceId
 			local s_Distance = s_Vehicle.transform.trans:Distance(p_Position)
 			local s_Claim = self.m_Claims[s_Id]
-			if s_Distance < s_BestDistance and s_Vehicle.entryCount >= 2 and (self.m_Avoid[s_Id] or 0) <= p_Now
+			if s_Distance < s_BestDistance and s_Vehicle.entryCount >= 2 and not self:_Avoided(s_Id, s_Vehicle.transform.trans, p_Now)
 				and (s_Claim == nil or s_Claim.Key == s_Key or s_Claim.Until < p_Now)
 				and self:IsTransport(VehicleEntityData(s_Vehicle.data).controllableType) and s_Vehicle:GetPlayerInEntry(0) == nil
 				and m_Bots:EnemyNear(p_State.Team, s_Vehicle.transform.trans, VEHICLE_ENEMY) == nil then
@@ -95,6 +125,8 @@ function Rides:_Start(p_State, p_Leader, p_Alive, p_Target, p_Now)
 	if s_Way < RIDE_MIN_DISTANCE then return false end
 	local s_Vehicle, s_Distance = self:_Find(p_State, s_Pos, p_Now)
 	if s_Vehicle == nil or (s_Distance > AT_HAND and s_Way - 2.0 * s_Distance < RIDE_GAIN) then return false end
+	local s_Left = self:_Left(p_Target)
+	if s_Left > 0 and s_Way - s_Left - 2.0 * s_Distance < RIDE_GAIN then return false end -- it would drop them far short
 	p_State.Care = nil
 	-- claimed at once: the other squads look for a vehicle in the same tick (eight once chose the same three)
 	self.m_Claims[s_Vehicle.instanceId] = { Key = p_State.Team .. ':' .. p_State.Squad, Until = p_Now + CLAIM }
@@ -139,7 +171,7 @@ function Rides:_Mount(p_State, p_Ride, p_Driver, p_Alive, p_Here, p_Target, p_No
 	elseif p_Now - p_Ride.Since > p_Ride.Timeout then
 		local _, s_Note = m_Bots:Status(p_State.Cmd[p_Driver.id] and p_State.Cmd[p_Driver.id].Id)
 		_Log(p_State, string.format('mounting took too long, walking (leader %.0f m from the vehicle, %s)', m_Bots:Flat(m_Bots:Pos(p_Driver), p_Here), tostring(s_Note)))
-		self.m_Avoid[p_Ride.Id] = p_Now + AVOID
+		self.m_Avoid[p_Ride.Id] = { Until = p_Now + AVOID }
 		p_Ride.Stage = 'dismount'
 	end
 end
@@ -156,11 +188,24 @@ function Rides:_Drive(p_State, p_Ride, p_Driver, p_Alive, p_Here, p_Target, p_No
 		end
 	end
 	local s_Status, s_Note = m_Bots:Status(p_Ride.Drive)
+	self:_Learn(p_Ride.Target, s_Note)
+	-- how much nearer it brings them stands in the first answer: two rides of four minutes saved 130 m
+	local s_Gain = not p_Ride.Checked and tonumber(tostring(s_Note):match('(%d+) m of driving')) or nil
+	if s_Gain ~= nil then
+		p_Ride.Checked = true
+		if s_Gain < RIDE_GAIN then
+			_Log(p_State, string.format('no ride after all, on foot: %s', s_Note))
+			p_Ride.Stage = 'dismount'
+			return
+		end
+	end
 	if s_Status == 'done' or s_Status == 'failed' then
 		local s_What = s_Status == 'done' and 'arrived' or (tostring(s_Note):find('stuck', 1, true) and 'vehicle stuck' or 'no vehicle route')
 		_Log(p_State, string.format('%s, dismounting %d m from the objective at (%.0f, %.0f, %.0f) after %d s: %s', s_What, math.floor(m_Bots:Flat(p_Here, p_Target)),
 			p_Here.x, p_Here.y, p_Here.z, math.floor(p_Now - p_Ride.Since), tostring(s_Note)))
-		if s_Status == 'failed' then self.m_Avoid[p_Ride.Id] = p_Now + AVOID end
+		if s_Status == 'failed' then
+			self.m_Avoid[p_Ride.Id] = { Until = p_Now + AVOID, Pos = s_What == 'vehicle stuck' and p_Here:Clone() or nil }
+		end
 		p_Ride.Stage = 'dismount'
 	end
 end
