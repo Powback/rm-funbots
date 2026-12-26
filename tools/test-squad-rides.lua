@@ -110,6 +110,11 @@ truck.transform.trans = V(30, 0, 0)
 SL:SetObjective(1, 1, { kind = 'attack', x = 250, y = 0, z = 0, ref = 'A', orderId = 6 })
 tick(2)
 check(logs('mounting') == 0, 'a short way is walked')
+-- fun-bots' own AI put the leader into a parked vehicle before there were orders: out, and on foot
+truck.seats[0], players[1].controlledControllable, players[1].controlledEntryId = players[1], truck, 0
+tick(1)
+check(#exits == 1 and exits[1] == 1 and truck.seats[0] == nil and logs('sits in a vehicle without a ride') == 1, 'no ride: the leader gets out')
+exits = {}
 -- 900 m: the Humvee, not the tank next to the squad; four seats for five
 SL:SetObjective(1, 1, { kind = 'attack', x = 900, y = 0, z = 0, ref = 'B', orderId = 7 })
 tick(12)

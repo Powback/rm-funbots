@@ -29,6 +29,7 @@ local HALT_MAX = 6.0            -- seconds until the squad gets out of a vehicle
 local RETARGET = 20.0           -- metres the objective moved: a new route
 local RIDE_RETRY = 120.0        -- seconds after a ride before the squad looks for a vehicle again
 local AVOID = 420.0             -- seconds a vehicle that did not work out is left alone
+local STRAY_TRIES = 5         -- times a bot in some vehicle is told to get out before the squad goes on without it
 local CLAIM = 120.0             -- seconds a squad's claim on a vehicle holds (renewed while it rides)
 
 -- parts of the blueprint names of RealityMod's transports (its armour and aircraft match none of them)
@@ -210,11 +211,37 @@ function Rides:Drop(p_State, p_Now)
 	if p_State.Ride ~= nil then self:_End(p_State, p_Now) end
 end
 
+---A bot that sits in a vehicle although the squad has no ride: fun-bots' own AI got in before the squad had orders. The
+---squad AI moves it on foot, so it never moved: a leader sat in a parked Humvee and his squad waited for him all round.
+---One per tick gets out; true while it lasts.
+function Rides:_Strays(p_State, p_Alive, p_Now)
+	p_State.Strays = p_State.Strays or {}
+	local s_Any = false
+	for _, l_Bot in ipairs(p_Alive) do
+		local s_Vehicle, s_Seat = m_Bots:Seat(l_Bot)
+		local s_Stray = p_State.Strays[l_Bot.id]
+		if s_Vehicle == nil then
+			p_State.Strays[l_Bot.id] = nil
+		elseif s_Stray == nil or (s_Stray.Tries < STRAY_TRIES and p_Now - s_Stray.At >= ENTER_EVERY) then
+			if s_Stray == nil then _Log(p_State, string.format('%s sits in a vehicle without a ride (seat %s): out', l_Bot.name, tostring(s_Seat))) end
+			p_State.Strays[l_Bot.id] = { Tries = (s_Stray and s_Stray.Tries or 0) + 1, At = p_Now }
+			m_Bots:Exit(p_State, l_Bot)
+			return true
+		elseif s_Stray.Tries < STRAY_TRIES then
+			s_Any = true
+		end
+	end
+	return s_Any
+end
+
 ---One squad, every tick. true: it is mounting, riding or getting out.
 ---@param p_Target Vec3|nil nil: no objective to drive to (hold, human squad leader): get out
 function Rides:Update(p_State, p_Leader, p_Alive, p_Target, p_Now)
 	local s_Ride = p_State.Ride
-	if s_Ride == nil then return p_Target ~= nil and self:_Start(p_State, p_Leader, p_Alive, p_Target, p_Now) end
+	if s_Ride == nil then
+		if p_Target == nil then return false end
+		return self:_Strays(p_State, p_Alive, p_Now) or self:_Start(p_State, p_Leader, p_Alive, p_Target, p_Now)
+	end
 	self.m_Claims[s_Ride.Id] = { Key = p_State.Team .. ':' .. p_State.Squad, Until = p_Now + CLAIM }
 	local s_Ok, s_Here = pcall(function() return s_Ride.Vehicle.transform.trans:Clone() end)
 	if not s_Ok then -- destroyed
