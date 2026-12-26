@@ -31,6 +31,7 @@ local function V(x, y, z)
 		Clone = function(a) return V(a.x, a.y, a.z) end } })
 end
 Vec3 = V
+EntityManager = { GetIterator = function() return { Next = function() end } end }
 local players = {}
 local function player(id, team, squad, x, z, bot, leader)
 	local p = { id = id, name = 'P' .. id, teamId = team, squadId = squad, onlineId = bot and 0 or 1000 + id,
@@ -133,6 +134,21 @@ p2.soldier.worldTransform.trans = V(117, 0, 3)
 p3.soldier.worldTransform.trans = V(114, 0, -3)
 tick(1)
 
+-- the squad stands in its leader's way (a corridor one soldier wide): everybody walks on by himself, then follows again
+p1.soldier.worldTransform.trans = V(118, 0, 0)
+p2.soldier.worldTransform.trans = V(119, 0, 0)
+tick(1)
+sent = {}
+tick(7)
+local onward = commands(function(c) return c.kind == 'move' and c.targetId ~= 1 and c.x == 200 end)
+check(#onward == 2, 'jam: the members walk to the objective themselves: ' .. #onward)
+p1.soldier.worldTransform.trans = V(125, 0, 0)
+p2.soldier.worldTransform.trans = V(130, 0, 0)
+p3.soldier.worldTransform.trans = V(131, 0, 0)
+sent = {}
+tick(13)
+check(#commands(function(c) return c.kind == 'follow' end) == 2, 'jam: over, on the trail again')
+
 -- at the objective: posts and done
 p1.soldier.worldTransform.trans = V(196, 0, 0)
 sent = {}
@@ -160,6 +176,37 @@ sent = {}
 tick(2)
 check(#commands(function(c) return c.kind == 'move' and c.targetId == 31 and c.x == -300 end) == 1, 'gather: together, the leader leads to the objective')
 for _, q in ipairs({ q1, q2, q3, q4 }) do q.squadId = 0 end
+
+-- stuck members: reported once per spot, never killed; a follower is routed to its leader first
+local f1 = player(41, 1, 5, 500, 0, true, true)
+local f2 = player(42, 1, 5, 503, 0, true) -- follows, then its leader walks off without it
+local f3 = player(43, 1, 5, 504, 0, true) -- the same, but in a firefight
+SL:SetObjective(1, 5, { kind = 'attack', x = 900, y = 0, z = 0, ref = 'F', orderId = 31 })
+tick(3) -- together, moving out
+f1.soldier.worldTransform.trans = V(520, 0, 0)
+local function frozen(name)
+	local s_N, s_Text = 0, nil
+	for _, e in ipairs(sent) do
+		if e.name == 'RMCommander:SquadReport' and e.args[3] == 'frozen' and e.args[4]:find(name .. ' frozen', 1, true) then s_N, s_Text = s_N + 1, e.args[4] end
+	end
+	return s_N, s_Text
+end
+sent = {}
+for _ = 1, 40 do
+	fire('FunBots:BotState', { { p = 41, st = 'Moving', mv = 'command', s = 0, n = 5, v = 0 },
+		{ p = 42, st = 'Moving', mv = 'follow', f = 41, s = 0, n = 3, v = 3 }, { p = 43, st = 'Attacking', mv = 'follow', f = 41, s = 9, n = 3, v = 0 } })
+	tick(4)
+end
+check(#commands(function(c) return c.kind == 'move' and c.targetId == 42 and c.x == 520 end) >= 1, 'frozen: a follower that stands is routed to its leader')
+local s_Count, s_Text = frozen('P42')
+check(s_Count == 1 and s_Text:find('(503,0,0)', 1, true) ~= nil, 'frozen: still standing there, reported once: ' .. s_Count)
+check(frozen('P41') == 1, 'frozen: the leader with a route it does not walk is reported')
+check(frozen('P43') == 0, 'frozen: a member in a firefight is left alone')
+f2.soldier.worldTransform.trans = V(510, 0, 0)
+sent = {}
+for _ = 1, 5 do tick(4) end
+check(frozen('P42') == 0, 'frozen: moved, watched afresh')
+for _, q in ipairs({ f1, f2, f3 }) do q.squadId = 0 end
 
 -- kits by role
 check(SL:KitFor(1, 1, 1) == 'SquadLeader' and SL:KitFor(2, 1, 1) == 'Medic' and SL:KitFor(3, 1, 1) == 'AutomaticRifleman', 'kits by squad role')
@@ -198,7 +245,7 @@ sent = {}
 fire('RMCommander:RMState', state())
 tick(9)
 for _, e in ipairs(sent) do check(e.name ~= 'RMCommander:AutoOrder', 'commander: yields to the human commander') end
-tick(141)
+tick(145)
 sent = {}
 fire('RMCommander:RMState', {
 	round = { state = 'InGame' },
@@ -215,6 +262,56 @@ for _, e in ipairs(sent) do if e.name == 'RMCommander:AutoOrder' then auto[e.arg
 check(auto[1] and auto[1].kind == 'attack' and auto[1].targetRef == 'B', 'commander: squad 1 attacks B')
 check(auto[2] and auto[2].kind == 'defend' and auto[2].targetRef == 'A', 'commander: squad 2 defends A')
 check(SL:GetObjective(1, 2).kind == 'defend', 'commander: the squad leader AI has the objective at once')
+check(SL:GetObjective(1, 2).threat.x == 200, 'commander: the defenders know where the enemy comes from')
+
+-- logistics: the FOB goes to the last squad of 3 whose leader has supplies (was at a main base), which stays until it
+-- is built; without supplies nobody is sent
+for _, q in ipairs(players) do q.squadId = 0 end
+for l_Squad = 1, 5 do
+	for l_Member = 1, (l_Squad == 5 and 1 or 3) do
+		player(200 + l_Squad * 10 + l_Member, 1, l_Squad, l_Squad == 3 and 3000 or 1000, l_Member, true, l_Member == 1)
+	end
+end
+local function plan(seconds, bases)
+	sent = {}
+	for _ = 1, math.floor(seconds / 4 + 0.5) do
+		local s_State = state()
+		s_State.bases = bases
+		fire('RMCommander:RMState', s_State)
+		tick(4)
+	end
+	local fobs = {}
+	for _, e in ipairs(sent) do
+		if e.name == 'RMCommander:AutoOrder' and e.args[1].team == 1 then
+			local o = e.args[1]
+			if o.targetRef:find('FOB', 1, true) then fobs[#fobs + 1] = o.targetId end
+		end
+	end
+	return fobs
+end
+local main = { { team = 1, name = 'Main', x = 3000, y = 0, z = 0 } }
+local fobs = plan(9, main)
+check(#fobs == 1 and fobs[1] == 3, 'logistics: the squad that has been at a main base')
+fire('RMCommander:LogisticsResult', 231.0, 'crates', true, '2 crates')
+fire('RMCommander:LogisticsResult', 231.0, 'fob', true, 'placed, building')
+for _, q in ipairs(players) do if q.squadId == 3 then q.soldier.worldTransform.trans = V(100, 0, 0) end end
+plan(60, main)
+check(SL:GetObjective(1, 3).kind == 'fob', 'logistics: stays while it is built')
+fire('RMCommander:LogisticsResult', 231.0, 'fob', true, 'built')
+fobs = plan(16, main)
+check(#fobs == 0 and SL:GetObjective(1, 3).kind ~= 'fob', 'logistics: no supplies, no FOB order')
+
+-- defending: posts towards the enemy, in cover from there
+for _, q in ipairs(players) do q.squadId = 0 end
+for i = 1, 4 do player(300 + i, 1, 6, 500 + i, 0, true, i == 1) end
+SL:SetObjective(1, 6, { kind = 'defend', x = 502, y = 0, z = 0, ref = 'A', threat = { x = 700, y = 0, z = 0 } })
+sent = {}
+tick(3)
+posts = commands(function(c) return c.kind == 'move' and c.targetId > 301 and c.targetId < 310 end)
+check(#posts == 3, 'defend: posts ' .. #posts)
+for _, c in ipairs(posts) do
+	check(c.cover ~= nil and c.cover.x == 700 and math.abs(math.sqrt((c.x - 512) ^ 2 + c.z ^ 2) - 16) < 0.01, 'defend: in cover, 10 m towards the enemy')
+end
 
 print = quiet
-print('PASS: gather follows, leader routed + members on its trail, leader halts for stragglers, renewed leader route, posts + done, role kits, auto order to the squad leader AI, sq-tagged UnitOrder, human order releases, commander yields then plans attack/defend')
+print('PASS: gather follows, leader routed + members on its trail, leader halts for stragglers, stuck members reported once, renewed leader route, posts + done (defenders in cover), role kits, auto order to the squad leader AI, sq-tagged UnitOrder, human order releases, commander yields then plans attack/defend')

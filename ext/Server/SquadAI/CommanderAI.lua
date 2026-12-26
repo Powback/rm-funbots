@@ -34,12 +34,14 @@ local REISSUE = 240.0         -- seconds after which a squad's standing objectiv
 local ATTACK_SHARE = 0.6      -- share of the squads that attack
 local FOB_BEHIND = 140.0      -- metres behind the attacked flag (towards the defended one) for a FOB
 local FOB_MIN_SQUADS = 4      -- squads needed before one runs logistics
+local FOB_MIN_BOTS = 3        -- alive bots a logistics squad needs
+local FOB_BUILD = 120.0       -- seconds a squad stays at a FOB it placed, at most (RealityMod builds while it is there)
+local SUPPLY_RANGE = 65.0     -- metres from a main spawn point: the leader loads supplies there (RealityMod: 70)
+local SUPPLY_TIME = 660.0     -- seconds they last (RealityMod: 12 minutes)
 local ARMOUR_MIN_SQUADS = 3   -- squads needed before one becomes an armour crew
 local ARMOUR_SQUADS = 2       -- armour crews per team at most (one key each: the IFV and the tank)
--- HACK: the squad leader AI's vehicle crews are not ported onto fun-bots' cross-mod API yet (docs/STATUS.md), so a
--- squad given a vehicle key would only walk. Real fix: port the crews (fun-bots needs enter/drive commands), then
--- set this true again.
-local ARMOUR_CREWS = false
+-- RealityMod's VehicleIconType of what a Crewman crews: IFV, tank. The other keys are aircraft (no bot flies them here).
+local ARMOUR_ICONS = { [7] = 2, [14] = 1 } -- tanks first
 
 function CommanderAI:__init()
 	self.m_State = nil
@@ -51,11 +53,14 @@ function CommanderAI:__init()
 	Events:Subscribe('RMCommander:RMState', self, self.OnRMState)
 	Events:Subscribe('RMCommander:Order', self, self.OnOrder)
 	Events:Subscribe('RMCommander:SquadReport', self, self.OnSquadReport)
+	self.m_Supplied = {}    -- player id -> last time at a main base since its last FOB: it has crates to drop
+	self.m_FobUntil = {}    -- "team:squad" -> until: builds the FOB it placed
+	Events:Subscribe('RMCommander:LogisticsResult', self, self.OnLogisticsResult)
 	self.m_Support = {}     -- "team:squad" -> until (a defending squad sent to support a contact)
 	Events:Subscribe('UpdateManager:Update', self, function(p_Self, p_DeltaTime, p_Pass)
 		if p_Pass == UpdatePass.UpdatePass_PostFrame then p_Self:OnEngineUpdate(p_DeltaTime) end
 	end)
-	Events:Subscribe('Level:Destroy', self, function(p_Self) p_Self.m_Plan = {}; p_Self.m_State = nil end)
+	Events:Subscribe('Level:Destroy', self, function(p_Self) p_Self.m_Plan, p_Self.m_Supplied, p_Self.m_FobUntil, p_Self.m_State = {}, {}, {}, nil end)
 end
 
 function CommanderAI:OnRMState(p_State)
@@ -95,11 +100,11 @@ function CommanderAI:OnSquadReport(p_Team, p_Squad, p_Kind, p_Text, p_X, p_Y, p_
 	for l_Key, l_Plan in pairs(self.m_Plan) do
 		local s_PlanTeam, s_PlanSquad = l_Key:match('^(%d+):(%d+)$')
 		s_PlanTeam, s_PlanSquad = tonumber(s_PlanTeam), tonumber(s_PlanSquad)
-		if s_PlanTeam == s_Team and s_PlanSquad ~= s_Squad and l_Plan.kind == 'defend' and (self.m_Support[l_Key] or 0) < s_Now then
+		if s_PlanTeam == s_Team and s_PlanSquad ~= s_Squad and l_Plan.kind == 'defend' and l_Plan.armour == nil and (self.m_Support[l_Key] or 0) < s_Now then
 			local _, s_Alive = m_Bots:Members(s_Team, s_PlanSquad)
 			local s_Leader = s_Alive[1]
 			if s_Leader ~= nil then
-				local s_Pos = s_Leader.soldier.worldTransform.trans
+				local s_Pos = m_Bots:Pos(s_Leader)
 				local s_D = math.sqrt((s_Pos.x - p_X) ^ 2 + (s_Pos.z - p_Z) ^ 2)
 				if s_D < s_BestDistance then s_Best, s_BestDistance = l_Key, s_D end
 			end
@@ -186,7 +191,7 @@ local function _Keys(p_State, p_Team)
 end
 
 ---Which squads crew armour and in what: a squad already holding a key keeps it; otherwise the last squads
----(highest ids, before logistics) take the free keys, tanks first. Needs ARMOUR_MIN_SQUADS squads so infantry
+---(highest ids, before logistics) take the free armour keys, tanks first. Needs ARMOUR_MIN_SQUADS squads so infantry
 ---remains. Returns squadId -> vehicle name.
 function CommanderAI._ArmourPlan(p_Keys, p_Squads, p_LogisticsSquad)
 	local s_Plan, s_Count = {}, 0
@@ -204,13 +209,13 @@ function CommanderAI._ArmourPlan(p_Keys, p_Squads, p_LogisticsSquad)
 	if #p_Squads < ARMOUR_MIN_SQUADS then return s_Plan end
 	local s_Free = {}
 	for _, l_Key in ipairs(p_Keys) do
-		if _Num(l_Key.squad) == 0 then s_Free[#s_Free + 1] = l_Key end
+		if _Num(l_Key.squad) == 0 and ARMOUR_ICONS[_Num(l_Key.icon)] ~= nil then s_Free[#s_Free + 1] = l_Key end
 	end
-	-- tanks first (RM's icon for a tank), then the rest in the published order
+	-- tanks first, then by name: the same key every time
 	table.sort(s_Free, function(p_A, p_B)
-		local s_A = (VehicleIconType ~= nil and _Num(p_A.icon) == VehicleIconType.Tank) and 0 or 1
-		local s_B = (VehicleIconType ~= nil and _Num(p_B.icon) == VehicleIconType.Tank) and 0 or 1
-		return s_A < s_B
+		local s_A, s_B = ARMOUR_ICONS[_Num(p_A.icon)], ARMOUR_ICONS[_Num(p_B.icon)]
+		if s_A ~= s_B then return s_A < s_B end
+		return tostring(p_A.name) < tostring(p_B.name)
 	end)
 	local s_Candidates = {}
 	for l_Index = #p_Squads, 1, -1 do
@@ -227,7 +232,7 @@ function CommanderAI._ArmourPlan(p_Keys, p_Squads, p_LogisticsSquad)
 	return s_Plan
 end
 
-function CommanderAI:_Assign(p_Team, p_Squad, p_Kind, p_X, p_Y, p_Z, p_Ref, p_Now, p_Armour)
+function CommanderAI:_Assign(p_Team, p_Squad, p_Kind, p_X, p_Y, p_Z, p_Ref, p_Now, p_Armour, p_Threat)
 	-- a squad with a human squad leader takes that human's orders (SL markers), not the AI's
 	if m_SquadLeaderAI:IsHumanLed(p_Team, p_Squad) then return end
 	local s_Key = p_Team .. ':' .. p_Squad
@@ -238,12 +243,50 @@ function CommanderAI:_Assign(p_Team, p_Squad, p_Kind, p_X, p_Y, p_Z, p_Ref, p_No
 	end
 	self.m_Plan[s_Key] = { kind = p_Kind, x = p_X, y = p_Y, z = p_Z, ref = p_Ref, at = p_Now, armour = p_Armour }
 	-- the squad leader AI gets it at once; the database copy (for the browser and the status flow) follows
-	m_SquadLeaderAI:SetObjective(p_Team, p_Squad, { kind = p_Kind, x = p_X, y = p_Y, z = p_Z, ref = p_Ref, armour = p_Armour })
+	m_SquadLeaderAI:SetObjective(p_Team, p_Squad, { kind = p_Kind, x = p_X, y = p_Y, z = p_Z, ref = p_Ref, armour = p_Armour,
+		threat = p_Threat and { x = p_Threat.x, y = p_Threat.y, z = p_Threat.z } or nil })
 	Events:Dispatch('RMCommander:AutoOrder', {
 		team = p_Team, targetKind = 'squad', targetId = p_Squad,
 		kind = (p_Kind == 'fob') and 'defend' or p_Kind, x = p_X, y = p_Y, z = p_Z,
 		targetRef = (p_Kind == 'fob') and ('FOB ' .. tostring(p_Ref)) or tostring(p_Ref or ''),
 	})
+end
+
+---RealityMod's answers to the squad leaders: crates are used up by a FOB, and a placed FOB wants its squad to stay.
+function CommanderAI:OnLogisticsResult(p_PlayerId, p_What, p_Ok, p_Text)
+	local s_Id = m_Bots:Int(p_PlayerId)
+	if p_What == 'crates' then
+		self.m_Supplied[s_Id] = nil
+	elseif p_What == 'fob' then
+		local s_Player = PlayerManager:GetPlayerById(s_Id)
+		if s_Player == nil then return end
+		local s_Building = p_Ok and tostring(p_Text):find('building', 1, true) ~= nil
+		self.m_FobUntil[m_Bots:Int(s_Player.teamId) .. ':' .. m_Bots:Int(s_Player.squadId)] = s_Building and m_Utilities:GetTime() + FOB_BUILD or nil
+	end
+end
+
+---The squad to build a FOB: the last one with FOB_MIN_BOTS alive whose leader has supplies (it was at a main base
+---since its last FOB: RealityMod refuses the crates otherwise). nil: none.
+function CommanderAI:_LogisticsSquad(p_Team, p_Squads, p_Now)
+	local s_Mains = {}
+	for _, l_Base in ipairs(self.m_State.bases or {}) do
+		if _Num(l_Base.team) == p_Team then s_Mains[#s_Mains + 1] = l_Base end
+	end
+	local s_Best = nil
+	for _, l_Squad in ipairs(p_Squads) do
+		local _, s_Alive = m_Bots:Members(p_Team, l_Squad)
+		for _, l_Bot in ipairs(s_Alive) do
+			if l_Bot.isSquadLeader then
+				local s_Pos = m_Bots:Pos(l_Bot)
+				for _, l_Main in ipairs(s_Mains) do
+					if m_Bots:Flat(s_Pos, l_Main) <= SUPPLY_RANGE then self.m_Supplied[l_Bot.id] = p_Now end
+				end
+				local s_Old = self.m_Plan[p_Team .. ':' .. l_Squad]
+				if p_Now - (self.m_Supplied[l_Bot.id] or -1000.0) < SUPPLY_TIME and (#s_Alive >= FOB_MIN_BOTS or (s_Old ~= nil and s_Old.kind == 'fob')) then s_Best = l_Squad end
+			end
+		end
+	end
+	return s_Best
 end
 
 function CommanderAI:_PlanTeam(p_Team, p_Now)
@@ -265,6 +308,8 @@ function CommanderAI:_PlanTeam(p_Team, p_Now)
 
 	local s_Lane = _Lane(s_State.flags or {})
 	local s_Attack, s_Defend = _Targets(p_Team, s_Lane)
+	-- where the enemy comes from: the flag it holds next to ours, else its main base
+	local s_Threat = s_Attack or _Base(s_State, p_Team == 1 and 2 or 1)
 	local s_Count = #s_Squads
 	local s_Attackers = s_Attack and math.max(1, math.floor(s_Count * ATTACK_SHARE + 0.5)) or 0
 	if s_Attack and s_Defend and s_Count >= 2 then s_Attackers = math.min(s_Attackers, s_Count - 1) end
@@ -279,18 +324,23 @@ function CommanderAI:_PlanTeam(p_Team, p_Now)
 		end
 	end
 
+	local s_LogisticsSquad = self:_LogisticsSquad(p_Team, s_Squads, p_Now)
+	if s_Logistics == 0 then s_LogisticsSquad = nil end
+
 	-- armour crews: the last squads take the team's keys (tanks first) and attack mounted
-	local s_Armour = ARMOUR_CREWS and CommanderAI._ArmourPlan(_Keys(s_State, p_Team), s_Squads, s_Logistics == 1 and s_Squads[s_Count] or nil) or {}
+	local s_Armour = CommanderAI._ArmourPlan(_Keys(s_State, p_Team), s_Squads, s_LogisticsSquad)
 	local s_Index = 0
 	for _, l_Squad in ipairs(s_Squads) do
 		s_Index = s_Index + 1
-		if (self.m_Support[p_Team .. ':' .. l_Squad] or 0) > p_Now then
+		if (self.m_FobUntil[p_Team .. ':' .. l_Squad] or 0) > p_Now then
+			-- builds the FOB it placed: leaving now leaves a radio nobody can spawn at
+		elseif (self.m_Support[p_Team .. ':' .. l_Squad] or 0) > p_Now then
 			-- on a support task: the plan leaves it alone until that runs out
 		elseif s_Armour[l_Squad] ~= nil and (s_Attack ~= nil or s_Defend ~= nil) then
 			local s_Where = s_Attack or s_Defend
 			self:_Assign(p_Team, l_Squad, s_Attack ~= nil and 'attack' or 'defend', s_Where.x, s_Where.y, s_Where.z, s_Where.name, p_Now, s_Armour[l_Squad])
-		elseif s_Logistics == 1 and s_Index == s_Count then
-			-- the last squad: logistics. The FOB site lies on the line defend -> attack, FOB_BEHIND short of the attack
+		elseif l_Squad == s_LogisticsSquad then
+			-- logistics. The FOB site lies on the line defend -> attack, FOB_BEHIND short of the attack
 			local s_Dx, s_Dz = s_Attack.x - s_Defend.x, s_Attack.z - s_Defend.z
 			local s_Len = math.max(1.0, math.sqrt(s_Dx * s_Dx + s_Dz * s_Dz))
 			local s_Back = math.min(s_Len * 0.5, FOB_BEHIND)
@@ -301,7 +351,7 @@ function CommanderAI:_PlanTeam(p_Team, p_Now)
 		elseif s_Attack ~= nil and s_Index <= s_Attackers then
 			self:_Assign(p_Team, l_Squad, 'attack', s_Attack.x, s_Attack.y, s_Attack.z, s_Attack.name, p_Now)
 		elseif s_Defend ~= nil then
-			self:_Assign(p_Team, l_Squad, 'defend', s_Defend.x, s_Defend.y, s_Defend.z, s_Defend.name, p_Now)
+			self:_Assign(p_Team, l_Squad, 'defend', s_Defend.x, s_Defend.y, s_Defend.z, s_Defend.name, p_Now, nil, s_Threat)
 		elseif s_Attack ~= nil then
 			self:_Assign(p_Team, l_Squad, 'attack', s_Attack.x, s_Attack.y, s_Attack.z, s_Attack.name, p_Now)
 		elseif s_Base ~= nil then

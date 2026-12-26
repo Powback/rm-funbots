@@ -6,6 +6,8 @@
 --   Bots:IsBot(player)              fun-bots' bots are players without an online id
 --   Bots:Members(team, squad)       the squad's bots (all, alive), sorted by player id
 --   Bots:Walk / Form / Follow / Hold / Release(state, player, ...)   one FunBots:Command for one bot
+--   Bots:Fire(state, player, targetId, seconds)   covering fire beside the bot's current command
+--   Bots:Enter / Drive / Exit(state, player, ...)   vehicles; Bots:Seat(player): the vehicle and seat it is in
 --   Bots:Status(id)                 the last FunBots:CommandStatus of a command sent from here
 --   Bots:State(player)              fun-bots' last FunBots:BotState row for the bot (state, how it moves, speed, whom
 --                                   it shoots at, ...: fields in fun-bots' BotStatePublisher), or nil
@@ -75,9 +77,18 @@ function Bots:Alive(p_Player)
 	return p_Player ~= nil and p_Player.soldier ~= nil and p_Player.soldier.isAlive
 end
 
+---Where he is. In a vehicle that is the vehicle: his soldier's transform stays where he got in.
 function Bots:Pos(p_Player)
 	local s_Soldier = p_Player and p_Player.soldier
-	return s_Soldier and s_Soldier.worldTransform.trans or nil
+	if s_Soldier == nil then return nil end
+	local s_Vehicle = p_Player.controlledControllable
+	if s_Vehicle ~= nil then
+		local s_Ok, s_Pos = pcall(function()
+			return not s_Vehicle:Is('ServerSoldierEntity') and s_Vehicle.transform.trans or nil
+		end)
+		if s_Ok and s_Pos ~= nil then return s_Pos end
+	end
+	return s_Soldier.worldTransform.trans
 end
 
 ---Distance on the map (x/z): an objective's height is a flag's, the squad stands on whatever floor is there.
@@ -117,7 +128,7 @@ function Bots:EnemyNear(p_Team, p_Position, p_Range)
 	local s_Best, s_BestDistance = nil, p_Range
 	for _, l_Player in pairs(PlayerManager:GetPlayers()) do
 		if l_Player.teamId ~= p_Team and l_Player.teamId ~= 0 and self:Alive(l_Player) then
-			local s_D = l_Player.soldier.worldTransform.trans:Distance(p_Position)
+			local s_D = self:Pos(l_Player):Distance(p_Position)
 			if s_D <= s_BestDistance then s_Best, s_BestDistance = l_Player, s_D end
 		end
 	end
@@ -140,8 +151,18 @@ function Bots:_Send(p_State, p_Player, p_Kind, p_Target, p_Extra)
 end
 
 ---Route a bot over the nav-mesh to p_Target (fun-bots routes, reroutes around stuck connections and holds there).
-function Bots:Walk(p_State, p_Player, p_Target)
-	return self:_Send(p_State, p_Player, 'move', p_Target)
+---p_Options: more fields of the command (cover, manoeuvre, pinned: fun-bots' BotCommands).
+function Bots:Walk(p_State, p_Player, p_Target, p_Options)
+	return self:_Send(p_State, p_Player, 'move', p_Target, p_Options)
+end
+
+---Covering fire at a player for some seconds. Not a movement: the bot keeps its current command.
+function Bots:Fire(p_State, p_Player, p_TargetId, p_Seconds)
+	self.m_Seq = self.m_Seq + 1
+	local s_Id = string.format('sq%d.%d', self:Int(p_State.OrderId or 0), self.m_Seq)
+	Events:Dispatch('FunBots:Command', { id = s_Id, team = p_State.Team,
+		targetKind = 'unit', targetId = p_Player.id, kind = 'fire', at = p_TargetId, seconds = p_Seconds, quiet = true })
+	return s_Id
 end
 
 ---Straight to a point a few metres away (a formation slot): no route.
@@ -161,6 +182,27 @@ function Bots:Hold(p_State, p_Player)
 	local s_Cmd = p_State.Cmd[p_Player.id]
 	if s_Cmd ~= nil and s_Cmd.Kind == 'hold' then return end
 	return self:_Send(p_State, p_Player, 'hold')
+end
+
+---Into a vehicle it stands at (the first free seat, the wheel first), out of it, and to a point as its driver.
+function Bots:Enter(p_State, p_Player, p_VehicleId)
+	return self:_Send(p_State, p_Player, 'enter', nil, { vehicle = p_VehicleId })
+end
+
+function Bots:Exit(p_State, p_Player)
+	return self:_Send(p_State, p_Player, 'exit')
+end
+
+---p_Near: metres from the point where the vehicle already stops (nil: as near as it gets).
+function Bots:Drive(p_State, p_Player, p_Target, p_Near)
+	return self:_Send(p_State, p_Player, 'drive', p_Target, { near = p_Near })
+end
+
+---The vehicle a player sits in and the seat (0 = the driver's), or nil.
+function Bots:Seat(p_Player)
+	local s_Vehicle = p_Player.controlledControllable
+	if p_Player.soldier == nil or s_Vehicle == nil or s_Vehicle:Is('ServerSoldierEntity') then return nil end
+	return s_Vehicle, p_Player.controlledEntryId
 end
 
 ---Back to fun-bots' own AI.
