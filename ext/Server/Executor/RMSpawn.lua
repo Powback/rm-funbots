@@ -10,7 +10,7 @@
 --   FunBots:BotLoadout (pid, summary)    -> one log line per distinct kit + loadout
 --
 -- RealityMod's kits hand out gadgets under asset names fun-bots lists under other names: they go to fun-bots as
--- weapon aliases (FunBots:WeaponAliases), sent on load and again whenever fun-bots (re)loads (FunBots:Ready).
+-- weapon aliases (FunBots:WeaponAliases), and its armour has a driver without a gun (FunBots:VehicleSeats), both sent on load and again whenever fun-bots (re)loads (FunBots:Ready).
 
 local LOG = '[CommanderExecutor] '
 
@@ -23,6 +23,12 @@ local LEASE = 5.0
 
 -- RealityMod's asset names (leaf without U_) -> fun-bots' weapon names
 local WEAPON_ALIASES = { MedicBag = 'Medkit', Defibrillator = 'Defib', AmmoBag = 'Ammobag', RepairTool = 'Repairtool' }
+
+-- RealityMod's armour: the driver only drives, the gunner next to him has the stock driver's gun, the commander the stock
+-- second seat's. Taken for the stock vehicles, the driver stopped to fire a gun he does not have and nobody used the
+-- real one: an IFV stood 60 m from the enemy for four minutes without a shot.
+local CREW_SEATS = { 0, 1, 2 }
+local ARMOUR = { 'LAV25', 'LAV25_Paradrop', 'BTR90', 'BMP2', 'BMP2_Paradrop', 'T90', 'M1Abrams' }
 
 local RMSpawn = class('RMSpawn')
 
@@ -42,6 +48,7 @@ end
 
 function RMSpawn:SendSetup()
 	Events:Dispatch('FunBots:WeaponAliases', WEAPON_ALIASES)
+	for _, l_Name in ipairs(ARMOUR) do Events:Dispatch('FunBots:VehicleSeats', l_Name, CREW_SEATS) end
 end
 
 function RMSpawn:OnRMState(p_State)
