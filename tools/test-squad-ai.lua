@@ -31,6 +31,7 @@ local function V(x, y, z)
 		Clone = function(a) return V(a.x, a.y, a.z) end } })
 end
 Vec3 = V
+EntityManager = { GetIterator = function() return { Next = function() end } end }
 local players = {}
 local function player(id, team, squad, x, z, bot, leader)
 	local p = { id = id, name = 'P' .. id, teamId = team, squadId = squad, onlineId = bot and 0 or 1000 + id,
@@ -261,6 +262,7 @@ for _, e in ipairs(sent) do if e.name == 'RMCommander:AutoOrder' then auto[e.arg
 check(auto[1] and auto[1].kind == 'attack' and auto[1].targetRef == 'B', 'commander: squad 1 attacks B')
 check(auto[2] and auto[2].kind == 'defend' and auto[2].targetRef == 'A', 'commander: squad 2 defends A')
 check(SL:GetObjective(1, 2).kind == 'defend', 'commander: the squad leader AI has the objective at once')
+check(SL:GetObjective(1, 2).threat.x == 200, 'commander: the defenders know where the enemy comes from')
 
 -- logistics: the FOB goes to the last squad of 3 whose leader has supplies (was at a main base), which stays until it
 -- is built; without supplies nobody is sent
@@ -299,5 +301,17 @@ fire('RMCommander:LogisticsResult', 231.0, 'fob', true, 'built')
 fobs = plan(16, main)
 check(#fobs == 0 and SL:GetObjective(1, 3).kind ~= 'fob', 'logistics: no supplies, no FOB order')
 
+-- defending: posts towards the enemy, in cover from there
+for _, q in ipairs(players) do q.squadId = 0 end
+for i = 1, 4 do player(300 + i, 1, 6, 500 + i, 0, true, i == 1) end
+SL:SetObjective(1, 6, { kind = 'defend', x = 502, y = 0, z = 0, ref = 'A', threat = { x = 700, y = 0, z = 0 } })
+sent = {}
+tick(3)
+posts = commands(function(c) return c.kind == 'move' and c.targetId > 301 and c.targetId < 310 end)
+check(#posts == 3, 'defend: posts ' .. #posts)
+for _, c in ipairs(posts) do
+	check(c.cover ~= nil and c.cover.x == 700 and math.abs(math.sqrt((c.x - 512) ^ 2 + c.z ^ 2) - 16) < 0.01, 'defend: in cover, 10 m towards the enemy')
+end
+
 print = quiet
-print('PASS: gather follows, leader routed + members on its trail, leader halts for stragglers, stuck members reported once, renewed leader route, posts + done, role kits, auto order to the squad leader AI, sq-tagged UnitOrder, human order releases, commander yields then plans attack/defend')
+print('PASS: gather follows, leader routed + members on its trail, leader halts for stragglers, stuck members reported once, renewed leader route, posts + done (defenders in cover), role kits, auto order to the squad leader AI, sq-tagged UnitOrder, human order releases, commander yields then plans attack/defend')

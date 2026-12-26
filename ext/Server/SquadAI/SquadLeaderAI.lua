@@ -42,6 +42,8 @@ local TICK = 0.5               -- game seconds between squad updates
 local ARRIVE = 8.0             -- metres: the leader is at the objective
 local SPREAD_ATTACK = 9.0      -- metres: members around an attacked flag
 local SPREAD_DEFEND = 16.0     -- metres: members around a defended point
+local COVER_FORWARD = 10.0     -- metres: a defender's post is moved this far towards the enemy...
+local COVER_SEARCH = 16.0      -- ...and lies in cover at most this far from there (fun-bots' COVER_SEARCH)
 local GATHER_RANGE = 25.0      -- metres: the squad counts as together
 local GATHER_WAIT = 20.0       -- seconds of gathering after which a squad with its median member within GATHER_RANGE goes
 local GATHER_MAX = 90.0        -- seconds of gathering at most (then it goes anyway)
@@ -247,7 +249,8 @@ end
 
 -- ─── commander interface ────────────────────────────────────────────────────
 
----The commander's objective for a squad: { kind = attack|defend|move|hold|fob|regroup, x, y, z, ref, orderId }
+---The commander's objective for a squad: { kind = attack|defend|move|hold|fob|regroup, x, y, z, ref, orderId,
+---armour = RealityMod vehicle name the squad crews, threat = { x, y, z } where the enemy comes from }
 function SquadLeaderAI:SetObjective(p_Team, p_Squad, p_Objective)
 	local s_State = _State(self, p_Team, p_Squad)
 	local s_Old = s_State.Objective
@@ -856,8 +859,15 @@ function SquadLeaderAI:_Update(p_State, p_Now)
 				if l_Bot ~= s_Leader and l_Bot ~= s_Carer then
 					s_Index = s_Index + 1
 					local s_Spot = _Ring(s_Target, s_Radius, #s_Alive - 1, s_Index)
-					if p_State.Placed[l_Bot.id] == nil or m_Bots:Pos(l_Bot):Distance(s_Spot) > s_Radius * 1.5 then
-						m_Bots:Walk(p_State, l_Bot, s_Spot)
+					local s_Cover = s_Objective.kind ~= 'attack' and s_Objective.threat or nil
+					if s_Cover ~= nil then
+						-- defending: towards the enemy, and into the cover there (fun-bots looks for it around the spot)
+						local s_D = math.max(1.0, m_Bots:Flat(s_Target, s_Cover))
+						s_Spot = Vec3(s_Spot.x + (s_Cover.x - s_Target.x) / s_D * COVER_FORWARD, s_Spot.y, s_Spot.z + (s_Cover.z - s_Target.z) / s_D * COVER_FORWARD)
+					end
+					local s_Away = s_Cover ~= nil and s_Radius + COVER_SEARCH or s_Radius * 1.5
+					if p_State.Placed[l_Bot.id] == nil or m_Bots:Pos(l_Bot):Distance(s_Spot) > s_Away then
+						m_Bots:Walk(p_State, l_Bot, s_Spot, { cover = s_Cover })
 						p_State.Placed[l_Bot.id] = s_Spot
 					end
 				end

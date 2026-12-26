@@ -232,7 +232,7 @@ function CommanderAI._ArmourPlan(p_Keys, p_Squads, p_LogisticsSquad)
 	return s_Plan
 end
 
-function CommanderAI:_Assign(p_Team, p_Squad, p_Kind, p_X, p_Y, p_Z, p_Ref, p_Now, p_Armour)
+function CommanderAI:_Assign(p_Team, p_Squad, p_Kind, p_X, p_Y, p_Z, p_Ref, p_Now, p_Armour, p_Threat)
 	-- a squad with a human squad leader takes that human's orders (SL markers), not the AI's
 	if m_SquadLeaderAI:IsHumanLed(p_Team, p_Squad) then return end
 	local s_Key = p_Team .. ':' .. p_Squad
@@ -243,7 +243,8 @@ function CommanderAI:_Assign(p_Team, p_Squad, p_Kind, p_X, p_Y, p_Z, p_Ref, p_No
 	end
 	self.m_Plan[s_Key] = { kind = p_Kind, x = p_X, y = p_Y, z = p_Z, ref = p_Ref, at = p_Now, armour = p_Armour }
 	-- the squad leader AI gets it at once; the database copy (for the browser and the status flow) follows
-	m_SquadLeaderAI:SetObjective(p_Team, p_Squad, { kind = p_Kind, x = p_X, y = p_Y, z = p_Z, ref = p_Ref, armour = p_Armour })
+	m_SquadLeaderAI:SetObjective(p_Team, p_Squad, { kind = p_Kind, x = p_X, y = p_Y, z = p_Z, ref = p_Ref, armour = p_Armour,
+		threat = p_Threat and { x = p_Threat.x, y = p_Threat.y, z = p_Threat.z } or nil })
 	Events:Dispatch('RMCommander:AutoOrder', {
 		team = p_Team, targetKind = 'squad', targetId = p_Squad,
 		kind = (p_Kind == 'fob') and 'defend' or p_Kind, x = p_X, y = p_Y, z = p_Z,
@@ -307,6 +308,8 @@ function CommanderAI:_PlanTeam(p_Team, p_Now)
 
 	local s_Lane = _Lane(s_State.flags or {})
 	local s_Attack, s_Defend = _Targets(p_Team, s_Lane)
+	-- where the enemy comes from: the flag it holds next to ours, else its main base
+	local s_Threat = s_Attack or _Base(s_State, p_Team == 1 and 2 or 1)
 	local s_Count = #s_Squads
 	local s_Attackers = s_Attack and math.max(1, math.floor(s_Count * ATTACK_SHARE + 0.5)) or 0
 	if s_Attack and s_Defend and s_Count >= 2 then s_Attackers = math.min(s_Attackers, s_Count - 1) end
@@ -348,7 +351,7 @@ function CommanderAI:_PlanTeam(p_Team, p_Now)
 		elseif s_Attack ~= nil and s_Index <= s_Attackers then
 			self:_Assign(p_Team, l_Squad, 'attack', s_Attack.x, s_Attack.y, s_Attack.z, s_Attack.name, p_Now)
 		elseif s_Defend ~= nil then
-			self:_Assign(p_Team, l_Squad, 'defend', s_Defend.x, s_Defend.y, s_Defend.z, s_Defend.name, p_Now)
+			self:_Assign(p_Team, l_Squad, 'defend', s_Defend.x, s_Defend.y, s_Defend.z, s_Defend.name, p_Now, nil, s_Threat)
 		elseif s_Attack ~= nil then
 			self:_Assign(p_Team, l_Squad, 'attack', s_Attack.x, s_Attack.y, s_Attack.z, s_Attack.name, p_Now)
 		elseif s_Base ~= nil then
