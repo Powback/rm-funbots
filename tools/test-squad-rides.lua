@@ -99,7 +99,12 @@ local function logs(text)
 end
 player(1, 1, 1, 0, 0, true, true); player(2, 1, 1, 2, 0, true); player(3, 1, 1, 3, 0, true); player(4, 1, 1, 4, 0, true); player(5, 1, 1, 5, 0, true)
 vehicle(6, 10, 0, 'T90')
-local truck = vehicle(7, 30, 0, 'HumveeArmored')
+local truck = vehicle(7, -120, 0, 'HumveeArmored')
+-- 120 m back for a way of 300 m: walked
+SL:SetObjective(1, 1, { kind = 'attack', x = 300, y = 0, z = 0, ref = 'A', orderId = 5 })
+tick(2)
+check(logs('mounting') == 0, 'the walk to the vehicle eats what the ride saves')
+truck.transform.trans = V(30, 0, 0)
 
 -- 250 m: on foot
 SL:SetObjective(1, 1, { kind = 'attack', x = 250, y = 0, z = 0, ref = 'A', orderId = 6 })

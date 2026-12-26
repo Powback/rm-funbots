@@ -20,7 +20,10 @@ local CHECK_EVERY = 10.0        -- seconds between two looks for a transport
 local GET_IN = 6.0              -- metres from the vehicle: get in
 local WALK_EVERY = 8.0          -- seconds between routes to the vehicle
 local ENTER_EVERY = 2.0         -- seconds between tries to get in
-local MOUNT_TIMEOUT = 45.0      -- seconds for the leader to take the wheel
+local AT_HAND = 40.0            -- metres: a transport this close is taken whatever the way
+local RIDE_GAIN = 200.0         -- metres the ride has to save after the walk to the vehicle and as much back
+local MOUNT_TIMEOUT = 45.0      -- seconds for the leader to take the wheel...
+local MOUNT_PER_METRE = 0.6     -- ...more of them from far away: a straight line of 140 m was a walk of a minute and a half
 local MOUNT_WAIT = 15.0         -- seconds the driver waits for the others
 local HALT_MAX = 6.0            -- seconds until the squad gets out of a vehicle that still rolls
 local RETARGET = 20.0           -- metres the objective moved: a new route
@@ -90,11 +93,12 @@ function Rides:_Start(p_State, p_Leader, p_Alive, p_Target, p_Now)
 	local s_Way = m_Bots:Flat(s_Pos, p_Target)
 	if s_Way < RIDE_MIN_DISTANCE then return false end
 	local s_Vehicle, s_Distance = self:_Find(p_State, s_Pos, p_Now)
-	if s_Vehicle == nil then return false end
+	if s_Vehicle == nil or (s_Distance > AT_HAND and s_Way - 2.0 * s_Distance < RIDE_GAIN) then return false end
 	p_State.Care = nil
 	-- claimed at once: the other squads look for a vehicle in the same tick (eight once chose the same three)
 	self.m_Claims[s_Vehicle.instanceId] = { Key = p_State.Team .. ':' .. p_State.Squad, Until = p_Now + CLAIM }
-	p_State.Ride = { Vehicle = s_Vehicle, Id = s_Vehicle.instanceId, DriverId = p_Leader.id, Since = p_Now, Stage = 'mount', Walked = {}, Tried = {} }
+	p_State.Ride = { Vehicle = s_Vehicle, Id = s_Vehicle.instanceId, DriverId = p_Leader.id, Since = p_Now, Stage = 'mount',
+		Timeout = math.max(MOUNT_TIMEOUT, 20.0 + MOUNT_PER_METRE * s_Distance), Walked = {}, Tried = {} }
 	_Log(p_State, string.format('mounting a vehicle %d m away for the %d m to the objective', math.floor(s_Distance), math.floor(s_Way)))
 	_Report(p_State, 'mount', 'mounting up', s_Pos)
 	return true
@@ -131,7 +135,7 @@ function Rides:_Mount(p_State, p_Ride, p_Driver, p_Alive, p_Here, p_Target, p_No
 		if s_Aboard < #p_Alive and p_Now - p_Ride.DriverSince <= MOUNT_WAIT then return end
 		p_Ride.Stage = 'ride'
 		_Log(p_State, string.format('rolling with %d aboard of %d', s_Aboard, #p_Alive))
-	elseif p_Now - p_Ride.Since > MOUNT_TIMEOUT then
+	elseif p_Now - p_Ride.Since > p_Ride.Timeout then
 		local _, s_Note = m_Bots:Status(p_State.Cmd[p_Driver.id] and p_State.Cmd[p_Driver.id].Id)
 		_Log(p_State, string.format('mounting took too long, walking (leader %.0f m from the vehicle, %s)', m_Bots:Flat(m_Bots:Pos(p_Driver), p_Here), tostring(s_Note)))
 		self.m_Avoid[p_Ride.Id] = p_Now + AVOID
