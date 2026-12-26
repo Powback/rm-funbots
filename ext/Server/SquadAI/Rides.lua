@@ -189,6 +189,16 @@ function Rides:_Drive(p_State, p_Ride, p_Driver, p_Alive, p_Here, p_Target, p_No
 	end
 	local s_Status, s_Note = m_Bots:Status(p_Ride.Drive)
 	self:_Learn(p_Ride.Target, s_Note)
+	-- how much nearer it brings them stands in the first answer: two rides of four minutes saved 130 m
+	local s_Gain = not p_Ride.Checked and tonumber(tostring(s_Note):match('(%d+) m of driving')) or nil
+	if s_Gain ~= nil then
+		p_Ride.Checked = true
+		if s_Gain < RIDE_GAIN then
+			_Log(p_State, string.format('no ride after all, on foot: %s', s_Note))
+			p_Ride.Stage = 'dismount'
+			return
+		end
+	end
 	if s_Status == 'done' or s_Status == 'failed' then
 		local s_What = s_Status == 'done' and 'arrived' or (tostring(s_Note):find('stuck', 1, true) and 'vehicle stuck' or 'no vehicle route')
 		_Log(p_State, string.format('%s, dismounting %d m from the objective at (%.0f, %.0f, %.0f) after %d s: %s', s_What, math.floor(m_Bots:Flat(p_Here, p_Target)),
