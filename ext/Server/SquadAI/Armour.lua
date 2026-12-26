@@ -33,6 +33,7 @@ local ENTER_EVERY = 2.0        -- seconds between tries to get in
 local MOUNT_TIMEOUT = 180.0    -- seconds until the driver sits in it (it can be FIND_RANGE away)
 local MOUNT_WAIT = 30.0        -- seconds the driver waits for the others
 local MOUNT_NEAR = 60.0        -- metres from the vehicle: a crew member this close is still waited for...
+local MOUNT_ALONE = 180.0      -- seconds a driver waits for a second man: alone he can drive the gun about, not fire it
 local MOUNT_LONG = 60.0        -- ... so many seconds: a LAV left half a second before its third man got in
 local DRIVE_RETRY = 10.0       -- seconds after a drive that failed
 local DRIVE_TRIES = 3          -- drives that fail in a row
@@ -181,6 +182,13 @@ function Armour:_Mount(p_State, p_Armour, p_Crew, p_Kit, p_Here, p_Now)
 	if s_Driver ~= nil then
 		p_Armour.DriverSince = p_Armour.DriverSince or p_Now
 		if s_Aboard < #p_Crew and p_Now - p_Armour.DriverSince <= (s_Coming and MOUNT_LONG or MOUNT_WAIT) then return end
+		if s_Aboard < 2 then
+			-- the others are dead or far: they come back at the base the vehicle stands in
+			if p_Now - p_Armour.DriverSince <= MOUNT_ALONE then return end
+			_Log(p_State, 'nobody came to man the ' .. p_Armour.Name .. ', on foot')
+			p_Armour.Stage, p_Armour.Broken = 'leave', true
+			return
+		end
 		p_Armour.Stage = 'drive'
 		_Log(p_State, string.format('the %s rolls with a crew of %d', p_Armour.Name, s_Aboard))
 	elseif p_Now - p_Armour.Since > MOUNT_TIMEOUT then

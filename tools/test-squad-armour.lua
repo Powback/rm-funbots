@@ -225,6 +225,44 @@ for l_Round, l_Case in ipairs({ { X = 840, Waits = true }, { X = 1000, Waits = f
 	s_Tank.transform, s_Tank.seats = nil, {}
 	run(3)
 end
+-- alone in it: the others are dead. He waits for them, and gets out when nobody comes
+for l_Round, l_Back in ipairs({ true, false }) do
+	SL:SetObjective(1, 1, { kind = 'defend', x = 1500, y = 0, z = 0, ref = 'B', orderId = 30 + l_Round })
+	run(200)
+	local s_Tank = vehicle(40 + l_Round, 804, 3, 'T90')
+	for i = 1, 6 do players[i].soldier.worldTransform.trans = V(800 + i, 0, 5) end
+	SL:SetObjective(1, 1, { kind = 'attack', x = 1500, y = 0, z = 0, ref = 'B', orderId = 40 + l_Round, armour = 'T90' })
+	logged, exits, full = {}, {}, 1
+	local s_Soldiers = {}
+	for _ = 1, 40 do
+		if s_Tank.seats[0] ~= nil then break end
+		run(1)
+	end
+	local s_Driver = s_Tank.seats[0]
+	check(s_Driver ~= nil, 'a driver')
+	for i = 1, 6 do
+		if players[i] ~= s_Driver and players[i].id ~= s_Driver then
+			players[i].controlledControllable = nil
+			for l_Seat, l_Who in pairs(s_Tank.seats) do if l_Who == players[i] or l_Who == players[i].id then s_Tank.seats[l_Seat] = nil end end
+			s_Soldiers[i], players[i].soldier = players[i].soldier, nil
+		end
+	end
+	full = 4
+	run(120)
+	check(logs('rolls with a crew') == 0, 'not alone')
+	if l_Back then
+		for i, l_Soldier in pairs(s_Soldiers) do players[i].soldier = l_Soldier end
+		run(40)
+		check(logs('rolls with a crew of 3') == 1, 'they came back')
+	else
+		run(90)
+		check(logs('nobody came to man the T90') == 1 and logs('rolls with a crew') == 0, 'nobody came')
+		for i, l_Soldier in pairs(s_Soldiers) do players[i].soldier = l_Soldier end
+	end
+	for i = 1, 6 do players[i].controlledControllable = nil end
+	s_Tank.transform, s_Tank.seats = nil, {}
+	run(3)
+end
 -- no road to the flag: the commander hears it once, with the first answer; at the end of a road 170 m off after a while
 local function noRoad()
 	local s_N = 0
