@@ -225,6 +225,55 @@ for l_Round, l_Case in ipairs({ { X = 840, Waits = true }, { X = 1000, Waits = f
 	s_Tank.transform, s_Tank.seats = nil, {}
 	run(3)
 end
+-- no road to the flag: the commander hears it once, with the first answer; at the end of a road 170 m off after a while
+local function noRoad()
+	local s_N = 0
+	for _, e in ipairs(sent) do if e.name == 'RMCommander:SquadReport' and e.args[3] == 'no-road' then s_N = s_N + 1 end end
+	return s_N
+end
+SL:SetObjective(1, 1, { kind = 'defend', x = 1500, y = 0, z = 0, ref = 'B', orderId = 40 })
+run(200)
+local third = vehicle(30, 804, 3, 'T90')
+for i = 1, 6 do players[i].soldier.worldTransform.trans = V(800 + i, 0, 5) end
+SL:SetObjective(1, 1, { kind = 'attack', x = 1500, y = 0, z = 0, ref = 'B', orderId = 41, armour = 'T90' })
+run(20)
+fire('FunBots:CommandStatus', driving.id, 'executing', '136 m of driving ends 473 m from the objective')
+reset()
+run(5)
+check(noRoad() == 1, 'the first answer: no road, ' .. noRoad())
+SL:SetObjective(1, 1, { kind = 'attack', x = 1000, y = 0, z = 0, ref = 'C', orderId = 42, armour = 'T90' })
+run(2)
+fire('FunBots:CommandStatus', driving.id, 'executing', '30 m of driving ends 165 m from the objective')
+reset()
+run(2)
+check(noRoad() == 0, '165 m: it can fire from there')
+third.transform.trans = V(830, 0, 3)
+fire('FunBots:CommandStatus', driving.id, 'done', '170 m from the point')
+run(80)
+for _ = 1, 3 do fire('FunBots:CommandStatus', driving.id, 'failed', 'no useful reachable vehicle route'); run(11) end
+check(noRoad() == 0, 'just tried to get closer')
+run(80)
+check(noRoad() == 1, 'nobody to fire at and no way closer: ' .. noRoad())
+
+-- the commander then sends armour to its other flag, and on foot when there is none
+local s_Flags = { { id = 1, name = 'A', owner = 1, x = 0, y = 0, z = 0, next = { 2 }, active1 = false, active2 = true },
+	{ id = 2, name = 'B', owner = 0, x = 900, y = 0, z = 0, next = { 3 }, active1 = true, active2 = true },
+	{ id = 3, name = 'C', owner = 2, x = 2000, y = 0, z = 0, next = {}, active1 = false, active2 = false } }
+for l_Squad = 2, 5 do player(100 + l_Squad, 1, l_Squad, 0, 0, true, true) end
+commander.m_State = { round = { state = 'InGame' }, flags = s_Flags, bases = {}, keys = { { team = 1, name = 'T90', squad = 0, icon = 14 } } }
+commander.m_NoRoad = {}
+local function mounted(now)
+	commander.m_Plan = {}
+	commander:_PlanTeam(1, now)
+	for l_Key, l_Plan in pairs(commander.m_Plan) do if l_Plan.armour ~= nil then return l_Plan.ref, l_Key end end
+end
+local s_Ref, s_Key = mounted(0)
+check(s_Ref == 'B', 'armour attacks')
+commander:OnSquadReport(1.0, tonumber(s_Key:match(':(%d+)')) + 0.0, 'no-road', '', 0, 0, 0)
+check(mounted(1) == 'A', 'no road there: it defends the other flag')
+commander.m_NoRoad['1:A'] = 500
+check(mounted(1) == nil, 'no road anywhere: infantry')
+check(mounted(100000) == 'B', 'forgotten after a while')
 for _, l in ipairs(logged) do check(not l:find('ERROR', 1, true), l) end
 print = quiet
 print('PASS: key plan, claim, Crewman kit, crew of three, stand-off, next flag, stuck = out and on foot, infantry again, destroyed')

@@ -37,6 +37,7 @@ local MOUNT_LONG = 60.0        -- ... so many seconds: a LAV left half a second 
 local DRIVE_RETRY = 10.0       -- seconds after a drive that failed
 local DRIVE_TRIES = 3          -- drives that fail in a row
 local FIGHT_FROM = 250.0       -- metres: stuck this close to the objective it fights from there
+local NO_USE = 200.0          -- metres: a road that ends farther from the objective is no use, the commander gives another one
 local RETARGET = 20.0          -- metres the objective moved: drives on
 local HALT_MAX = 6.0           -- seconds until the crew gets out of a vehicle that still rolls
 local REST = 120.0             -- seconds before the squad looks for a vehicle again
@@ -197,14 +198,24 @@ local function _Fights(p_Crew)
 	return false
 end
 
+---Tells the commander, once per objective, that this vehicle is of no use there (CommanderAI: 'no-road').
+local function _NoRoad(p_State, p_Armour, p_Here, p_Left)
+	if p_Armour.Told then return end
+	p_Armour.Told = true
+	_Log(p_State, string.format('the %s is of no use here, its road ends %d m short', p_Armour.Name, math.floor(p_Left)))
+	_Report(p_State, 'no-road', string.format('the %s gets no nearer than %d m', p_Armour.Name, math.floor(p_Left)), p_Here)
+end
+
 ---The driver's way to the stand-off, again when the objective moved, and closer when there is nobody to fire at.
 function Armour:_Drive(p_State, p_Armour, p_Driver, p_Crew, p_Here, p_Target, p_Now)
 	if p_Armour.Target ~= nil and m_Bots:Flat(p_Armour.Target, p_Target) > RETARGET then
 		p_Armour.Stage, p_Armour.Command, p_Armour.Fails, p_Armour.RetryAt = 'drive', nil, 0, nil
-		p_Armour.Near, p_Armour.NoCloser = STANDOFF, nil
+		p_Armour.Near, p_Armour.NoCloser, p_Armour.Told = STANDOFF, nil, nil
 	end
 	if p_Armour.Stage == 'overwatch' then
 		if _Fights(p_Crew) then p_Armour.Since = p_Now end
+		local s_Away = m_Bots:Flat(p_Here, p_Target)
+		if p_Armour.NoCloser and s_Away > STANDOFF + STEP and p_Now - p_Armour.Since >= IDLE then _NoRoad(p_State, p_Armour, p_Here, s_Away) end
 		if p_Armour.NoCloser or p_Armour.Near <= CLOSEST or p_Now - p_Armour.Since < IDLE then return end
 		p_Armour.Near = math.max(CLOSEST, math.min(p_Armour.Near, m_Bots:Flat(p_Here, p_Target)) - STEP)
 		p_Armour.Stage, p_Armour.Command, p_Armour.Fails, p_Armour.RetryAt = 'drive', nil, 0, nil
@@ -217,6 +228,8 @@ function Armour:_Drive(p_State, p_Armour, p_Driver, p_Crew, p_Here, p_Target, p_
 		return
 	end
 	local s_Status, s_Note = m_Bots:Status(p_Armour.Command)
+	local s_Ends = tonumber(tostring(s_Note):match('ends (%d+) m from the objective'))
+	if s_Ends ~= nil and s_Ends > NO_USE then _NoRoad(p_State, p_Armour, p_Here, s_Ends) end
 	if s_Status ~= 'done' and s_Status ~= 'failed' then return end
 	local s_Left = m_Bots:Flat(p_Here, p_Target)
 	p_Armour.Fails = s_Status == 'failed' and p_Armour.Fails + 1 or 0
@@ -227,6 +240,7 @@ function Armour:_Drive(p_State, p_Armour, p_Driver, p_Crew, p_Here, p_Target, p_
 		_Report(p_State, 'overwatch', p_Armour.Name .. ' in position', p_Here)
 	elseif p_Armour.Fails >= DRIVE_TRIES then
 		_Log(p_State, string.format('the %s gets no nearer than %d m (%s), the crew gets out', p_Armour.Name, math.floor(s_Left), tostring(s_Note)))
+		_NoRoad(p_State, p_Armour, p_Here, s_Left)
 		p_Armour.Stage, p_Armour.Broken = 'leave', true
 	else
 		p_Armour.Command, p_Armour.RetryAt = nil, p_Now + DRIVE_RETRY

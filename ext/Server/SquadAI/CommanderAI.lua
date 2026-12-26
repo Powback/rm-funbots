@@ -39,9 +39,12 @@ local FOB_BUILD = 120.0       -- seconds a squad stays at a FOB it placed, at mo
 local SUPPLY_RANGE = 65.0     -- metres from a main spawn point: the leader loads supplies there (RealityMod: 70)
 local SUPPLY_TIME = 660.0     -- seconds they last (RealityMod: 12 minutes)
 local ARMOUR_MIN_SQUADS = 3   -- squads needed before one becomes an armour crew
+local NO_ROAD = 600.0         -- seconds a flag is no objective for armour after a crew found no road to it
 local ARMOUR_SQUADS = 2       -- armour crews per team at most (one key each: the IFV and the tank)
 -- RealityMod's VehicleIconType of what a Crewman crews: IFV, tank. The other keys are aircraft (no bot flies them here).
 local ARMOUR_ICONS = { [7] = 2, [14] = 1 } -- tanks first
+
+local function _FlagKey(p_Team, p_Flag) return string.format('%d:%s', p_Team, tostring(p_Flag)) end
 
 function CommanderAI:__init()
 	self.m_State = nil
@@ -56,11 +59,12 @@ function CommanderAI:__init()
 	self.m_Supplied = {}    -- player id -> last time at a main base since its last FOB: it has crates to drop
 	self.m_FobUntil = {}    -- "team:squad" -> until: builds the FOB it placed
 	Events:Subscribe('RMCommander:LogisticsResult', self, self.OnLogisticsResult)
+	self.m_NoRoad = {}      -- "team:flag" -> until: a crew found no road there
 	self.m_Support = {}     -- "team:squad" -> until (a defending squad sent to support a contact)
 	Events:Subscribe('UpdateManager:Update', self, function(p_Self, p_DeltaTime, p_Pass)
 		if p_Pass == UpdatePass.UpdatePass_PostFrame then p_Self:OnEngineUpdate(p_DeltaTime) end
 	end)
-	Events:Subscribe('Level:Destroy', self, function(p_Self) p_Self.m_Plan, p_Self.m_Supplied, p_Self.m_FobUntil, p_Self.m_State = {}, {}, {}, nil end)
+	Events:Subscribe('Level:Destroy', self, function(p_Self) p_Self.m_Plan, p_Self.m_Supplied, p_Self.m_FobUntil, p_Self.m_State = {}, {}, {}, nil; p_Self.m_NoRoad = {} end)
 end
 
 function CommanderAI:OnRMState(p_State)
@@ -88,8 +92,14 @@ local SUPPORT_RANGE = 220.0   -- metres: a defending squad this close to a conta
 local SUPPORT_TIME = 90.0     -- seconds it stays on that before the plan takes it back
 
 ---A squad leader reports: on 'contact' the nearest defending squad of the team within SUPPORT_RANGE that is
----not busy itself attacks the contact position for SUPPORT_TIME (mutual support between squads).
+---not busy itself attacks the contact position for SUPPORT_TIME (mutual support between squads); on 'no-road' its flag is
+---no objective for armour for NO_ROAD seconds.
 function CommanderAI:OnSquadReport(p_Team, p_Squad, p_Kind, p_Text, p_X, p_Y, p_Z)
+	if p_Kind == 'no-road' then
+		local s_Plan = self.m_Plan[string.format('%d:%d', p_Team, p_Squad)]
+		if s_Plan ~= nil and s_Plan.armour ~= nil then self.m_NoRoad[_FlagKey(p_Team, s_Plan.ref)] = m_Utilities:GetTime() + NO_ROAD end
+		return
+	end
 	if p_Kind ~= 'contact' or not self.m_Enabled then return end
 	local s_Team = math.tointeger(tonumber(p_Team) or 0) or 0
 	local s_Squad = math.tointeger(tonumber(p_Squad) or 0) or 0
@@ -329,6 +339,8 @@ function CommanderAI:_PlanTeam(p_Team, p_Now)
 
 	-- armour crews: the last squads take the team's keys (tanks first) and attack mounted
 	local s_Armour = CommanderAI._ArmourPlan(_Keys(s_State, p_Team), s_Squads, s_LogisticsSquad)
+	local function road(p_Flag) return p_Flag ~= nil and (self.m_NoRoad[_FlagKey(p_Team, p_Flag.name)] or 0) <= p_Now and p_Flag or nil end
+	local s_Mounted = road(s_Attack) or road(s_Defend) -- none: the crews go as infantry
 	local s_Index = 0
 	for _, l_Squad in ipairs(s_Squads) do
 		s_Index = s_Index + 1
@@ -336,9 +348,8 @@ function CommanderAI:_PlanTeam(p_Team, p_Now)
 			-- builds the FOB it placed: leaving now leaves a radio nobody can spawn at
 		elseif (self.m_Support[p_Team .. ':' .. l_Squad] or 0) > p_Now then
 			-- on a support task: the plan leaves it alone until that runs out
-		elseif s_Armour[l_Squad] ~= nil and (s_Attack ~= nil or s_Defend ~= nil) then
-			local s_Where = s_Attack or s_Defend
-			self:_Assign(p_Team, l_Squad, s_Attack ~= nil and 'attack' or 'defend', s_Where.x, s_Where.y, s_Where.z, s_Where.name, p_Now, s_Armour[l_Squad])
+		elseif s_Armour[l_Squad] ~= nil and s_Mounted ~= nil then
+			self:_Assign(p_Team, l_Squad, s_Mounted == s_Attack and 'attack' or 'defend', s_Mounted.x, s_Mounted.y, s_Mounted.z, s_Mounted.name, p_Now, s_Armour[l_Squad])
 		elseif l_Squad == s_LogisticsSquad then
 			-- logistics. The FOB site lies on the line defend -> attack, FOB_BEHIND short of the attack
 			local s_Dx, s_Dz = s_Attack.x - s_Defend.x, s_Attack.z - s_Defend.z
