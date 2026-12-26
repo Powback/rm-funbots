@@ -112,6 +112,10 @@ p = plan(keys, { 1, 2, 3, 4, 5, 6 }, nil)
 check(p[6] == 'M1A2 Abrams' and p[5] == 'LAV25' and p[4] == nil, 'two crews, the helicopter stays')
 p = plan({ { name = 'LAV25', squad = 2, icon = 7 }, { name = 'M1A2 Abrams', squad = 0, icon = 14 } }, { 1, 2, 3 }, nil)
 check(p[2] == 'LAV25' and p[3] == nil, 'the holder keeps its key')
+p = plan(keys, { 1, 2, 3, 4, 5, 6 }, nil, function(q) return q == 6 and 1 or 7 end)
+check(p[5] == 'M1A2 Abrams' and p[4] == 'LAV25' and p[6] == nil, 'no tank for a squad of one')
+p = plan(keys, { 1, 2, 3, 4, 5, 6 }, nil, function() return 7 end, function(q, n) return n == 'LAV25' and ({ [2] = 3, [3] = 2, [6] = 1 })[q] or 0 end)
+check(p[6] == 'M1A2 Abrams' and p[2] == 'LAV25' and p[5] == nil, 'the squad with men near it')
 
 -- RealityMod's side: keys and kits
 local refuse, kits, released, claims = false, {}, 0, 0
@@ -141,13 +145,12 @@ refuse = false
 reset()
 for i = 1, 6 do players[i].soldier.worldTransform.trans = V(i, 0, 0) end
 run(60)
-check(claims == 2 and SL:KitFor(1, 1, 1) == 'Crewman' and SL:KitFor(6, 1, 1) == 'Crewman' and SL:KitFor(2, 1, 1) == 'Medic', 'crew: the leader and the last two')
+check(claims == 2 and SL:KitFor(1, 1, 1) == 'SquadLeader' and SL:KitFor(6, 1, 1) == 'Crewman' and SL:KitFor(4, 1, 1) == 'Crewman'
+	and SL:KitFor(2, 1, 1) == 'Medic', 'crew: the last three, the leader leads the others')
 check(tank.seats[0] and tank.seats[1] and tank.seats[2], 'three in the tank')
-check(kits[1] == 'Crewman' and kits[5] == 'Crewman' and kits[2] == 'Rifleman')
+check(kits[4] == 'Crewman' and kits[5] == 'Crewman' and kits[1] == 'Rifleman' and kits[2] == 'Rifleman')
 check(driving ~= nil and driving.near == 110 and driving.x == 900 and drives == 1, 'drives to a stand-off')
-local walks = {}
-for _, e in ipairs(sent) do local c = e.args[1]; if e.name == 'FunBots:Command' and c.kind == 'move' and c.x > 800 then walks[c.targetId] = true end end
-check(walks[2] and walks[3] and walks[4] and SL.m_Squads['1:1'].Cmd[5].Kind == 'enter', 'the others on foot')
+check(SL.m_Squads['1:1'].Cmd[1].Target.x == 900 and SL.m_Squads['1:1'].Cmd[2].Kind ~= 'enter' and SL.m_Squads['1:1'].Cmd[5].Kind == 'enter', 'the others on foot, with their leader')
 -- in position; stays there
 tank.transform.trans = V(800, 0, 0)
 fire('FunBots:CommandStatus', driving.id, 'done', '100 m from the point')
@@ -210,6 +213,7 @@ for l_Round, l_Case in ipairs({ { X = 840, Waits = true }, { X = 1000, Waits = f
 	local s_Tank = vehicle(20 + l_Round, 804, 3, 'T90')
 	for i = 1, 6 do players[i].soldier.worldTransform.trans = V(800 + i, 0, 5) end
 	late = 6
+	for i = 1, 3 do players[i].soldier.worldTransform.trans = V(1300, 0, 5) end
 	players[6].soldier.worldTransform.trans = V(l_Case.X, 0, 5)
 	SL:SetObjective(1, 1, { kind = 'attack', x = 1500, y = 0, z = 0, ref = 'B', orderId = 20 + l_Round, armour = 'T90' })
 	logged = {}
@@ -263,6 +267,68 @@ for l_Round, l_Back in ipairs({ true, false }) do
 	s_Tank.transform, s_Tank.seats = nil, {}
 	run(3)
 end
+-- alone in it, the rest of the squad far off: he drives to them, and his crew gets in there
+SL:SetObjective(1, 1, { kind = 'defend', x = 1500, y = 0, z = 0, ref = 'B', orderId = 50 })
+run(200)
+local s_Bus = vehicle(50, 804, 3, 'T90')
+for i = 1, 6 do players[i].soldier.worldTransform.trans = V(i >= 5 and 800 + i or 1300, 0, 5) end
+SL:SetObjective(1, 1, { kind = 'attack', x = 1500, y = 0, z = 0, ref = 'B', orderId = 51, armour = 'T90' })
+logged, full = {}, 1
+for _ = 1, 40 do if s_Bus.seats[0] == nil then run(1) end end
+check(s_Bus.seats[0] ~= nil and logs('2 of the squad to crew') == 1, 'a driver')
+local s_Other = s_Bus.seats[0].id == 5 and players[6] or players[5]
+s_Other.controlledControllable = nil
+s_Other.soldier.worldTransform.trans = V(1300, 0, 5) -- died, came back at the rally point
+full, driving = 4, nil
+local s_Busy = SL.m_Squads['1:1'].Armour.Crew[s_Other.id]
+SL.m_Squads['1:1'].Armour.Crew[s_Other.id] = nil
+check(s_Busy, 'was in the crew')
+run(60)
+check(driving ~= nil and driving.x == 1300 and driving.near == 30 and logs('it goes to the squad') == 1, 'drives to them')
+s_Bus.transform.trans = V(1303, 0, 3)
+fire('FunBots:CommandStatus', driving.id, 'done', '30 m from the point')
+run(20)
+check(s_Bus.seats[1] ~= nil and s_Bus.seats[2] ~= nil and logs('rolls with a crew of 3') == 1 and driving.x == 1500, 'crew aboard')
+for i = 1, 6 do players[i].controlledControllable = nil end
+s_Bus.transform, s_Bus.seats = nil, {}
+run(3)
+
+-- the start of a round, the tank is not there yet: three stay at the base for it, the leader goes on with the others.
+-- Later in the round nobody waits, and nobody walks back 400 m
+fire('Level:Destroy')
+for _, v in ipairs(entities) do v.transform = nil end
+entities = {}
+fire('RMCommander:RMState', { kits = kits, bases = { { team = 1.0, x = 1100, y = 0, z = 0 }, { team = 2.0, x = 5000, y = 0, z = 0 } } })
+for i = 1, 6 do kits[i] = 'Rifleman'; players[i].soldier.worldTransform.trans = V(1100 + i, 0, 5) end
+reset()
+logged = {}
+SL:SetObjective(1, 1, { kind = 'attack', x = 1500, y = 0, z = 0, ref = 'B', orderId = 60, armour = 'T90' })
+run(60)
+check(logs('3 of the squad stay at the base for the T90') == 1 and kits[4] == 'Crewman' and kits[1] == 'Rifleman', 'waits, dressed')
+check(SL.m_Squads['1:1'].Cmd[1].Target.x == 1500 and SL.m_Squads['1:1'].Cmd[5].Kind == 'hold', 'the others are on their way')
+players[1].soldier.worldTransform.trans = V(1498, 0, 0)
+players[2].soldier.worldTransform.trans = V(1498, 0, 0)
+players[3].soldier.worldTransform.trans = V(1498, 0, 0)
+run(60)
+check(SL.m_Squads['1:1'].Phase == 'engage', 'and take the flag without them')
+local s_New = vehicle(60, 1103, 3, 'T90')
+run(20)
+check(logs('the T90 is there') == 1 and logs('rolls with a crew of 3') == 1 and SL.m_Squads['1:1'].Phase == 'engage', 'the crew starts')
+for i = 1, 6 do players[i].controlledControllable = nil end
+s_New.transform, s_New.seats = nil, {}
+for i = 1, 6 do players[i].soldier.worldTransform.trans = V(1100 + i, 0, 5) end
+run(200)
+check(SL.m_Squads['1:1'].Armour == nil, 'lost: nobody waits for the next one')
+for i = 1, 6 do players[i].soldier.worldTransform.trans = V(1500, 0, 5) end
+vehicle(61, 1103, 3, 'T90')
+run(60)
+check(SL.m_Squads['1:1'].Armour == nil, 'nobody walks back for it')
+players[5].soldier.worldTransform.trans, players[6].soldier.worldTransform.trans = V(1104, 0, 0), V(1105, 0, 0)
+run(30)
+check(entities[#entities].seats[1] ~= nil, 'two came back at the base: they take it')
+for _, v in ipairs(entities) do v.transform, v.seats = nil, {} end
+for i = 1, 6 do players[i].controlledControllable = nil end
+run(3)
 -- no road to the flag: the commander hears it once, with the first answer; at the end of a road 170 m off after a while
 local function noRoad()
 	local s_N = 0
@@ -314,4 +380,4 @@ check(mounted(1) == nil, 'no road anywhere: infantry')
 check(mounted(100000) == 'B', 'forgotten after a while')
 for _, l in ipairs(logged) do check(not l:find('ERROR', 1, true), l) end
 print = quiet
-print('PASS: key plan, claim, Crewman kit, crew of three, stand-off, next flag, stuck = out and on foot, infantry again, destroyed')
+print('PASS: key plan, crew waits at the base, pickup, claim, Crewman kit, crew of three, stand-off, next flag, stuck = out and on foot, infantry again, destroyed')

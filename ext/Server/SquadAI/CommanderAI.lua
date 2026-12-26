@@ -22,6 +22,7 @@ CommanderAI = class('CommanderAI')
 
 local m_Bots = require('SquadAI/Bots')
 local m_SquadLeaderAI = require('SquadAI/SquadLeaderAI')
+local m_Armour = require('SquadAI/Armour')
 local m_Logger = {
 	Write = function(_, p_Text) print('[CommanderAI] ' .. tostring(p_Text)) end,
 	Error = function(_, p_Text) print('[CommanderAI] ERROR ' .. tostring(p_Text)) end,
@@ -39,6 +40,7 @@ local FOB_BUILD = 120.0       -- seconds a squad stays at a FOB it placed, at mo
 local SUPPLY_RANGE = 65.0     -- metres from a main spawn point: the leader loads supplies there (RealityMod: 70)
 local SUPPLY_TIME = 660.0     -- seconds they last (RealityMod: 12 minutes)
 local ARMOUR_MIN_SQUADS = 3   -- squads needed before one becomes an armour crew
+local ARMOUR_MIN_BOTS = 4      -- bots (dead or alive) a squad needs for that: a crew of three and somebody on foot
 local NO_ROAD = 600.0         -- seconds a flag is no objective for armour after a crew found no road to it
 local ARMOUR_SQUADS = 2       -- armour crews per team at most (one key each: the IFV and the tank)
 -- RealityMod's VehicleIconType of what a Crewman crews: IFV, tank. The other keys are aircraft (no bot flies them here).
@@ -202,8 +204,12 @@ end
 
 ---Which squads crew armour and in what: a squad already holding a key keeps it; otherwise the last squads
 ---(highest ids, before logistics) take the free armour keys, tanks first. Needs ARMOUR_MIN_SQUADS squads so infantry
----remains. Returns squadId -> vehicle name.
-function CommanderAI._ArmourPlan(p_Keys, p_Squads, p_LogisticsSquad)
+---remains. A squad with men near such a vehicle comes first (after a while they are the ones who came back at the base),
+---and one with fewer than ARMOUR_MIN_BOTS bots gets none: the one-man last squad held the tank's key in three rounds of
+---four, and nobody ever drove it. Returns squadId -> vehicle name.
+---@param p_Size? fun(p_Squad: integer): integer its bots
+---@param p_Near? fun(p_Squad: integer, p_Name: string): integer how many of them could crew such a vehicle now
+function CommanderAI._ArmourPlan(p_Keys, p_Squads, p_LogisticsSquad, p_Size, p_Near)
 	local s_Plan, s_Count = {}, 0
 	-- one crew from three squads, two from five: infantry must remain the larger part
 	local s_Cap = math.min(ARMOUR_SQUADS, math.max(0, (#p_Squads - 1) // 2))
@@ -230,13 +236,16 @@ function CommanderAI._ArmourPlan(p_Keys, p_Squads, p_LogisticsSquad)
 	local s_Candidates = {}
 	for l_Index = #p_Squads, 1, -1 do
 		local s_Squad = p_Squads[l_Index]
-		if s_Squad ~= p_LogisticsSquad and s_Plan[s_Squad] == nil then s_Candidates[#s_Candidates + 1] = s_Squad end
+		if s_Squad ~= p_LogisticsSquad and s_Plan[s_Squad] == nil and (p_Size == nil or p_Size(s_Squad) >= ARMOUR_MIN_BOTS) then s_Candidates[#s_Candidates + 1] = s_Squad end
 	end
-	local s_Next = 1
 	for _, l_Key in ipairs(s_Free) do
-		if s_Count >= s_Cap or s_Candidates[s_Next] == nil then break end
-		s_Plan[s_Candidates[s_Next]] = l_Key.name
-		s_Next = s_Next + 1
+		if s_Count >= s_Cap or #s_Candidates == 0 then break end
+		local s_Index, s_Most = 1, 1
+		for l_Index, l_Squad in ipairs(s_Candidates) do
+			local s_Near = p_Near ~= nil and p_Near(l_Squad, l_Key.name) or 0
+			if s_Near > s_Most then s_Index, s_Most = l_Index, s_Near end
+		end
+		s_Plan[table.remove(s_Candidates, s_Index)] = l_Key.name
 		s_Count = s_Count + 1
 	end
 	return s_Plan
@@ -338,7 +347,9 @@ function CommanderAI:_PlanTeam(p_Team, p_Now)
 	if s_Logistics == 0 then s_LogisticsSquad = nil end
 
 	-- armour crews: the last squads take the team's keys (tanks first) and attack mounted
-	local s_Armour = CommanderAI._ArmourPlan(_Keys(s_State, p_Team), s_Squads, s_LogisticsSquad)
+	local s_Armour = CommanderAI._ArmourPlan(_Keys(s_State, p_Team), s_Squads, s_LogisticsSquad,
+		function(p_Squad) return #(m_Bots:Members(p_Team, p_Squad)) end,
+		function(p_Squad, p_Name) return m_Armour:Near(p_Team, p_Squad, p_Name, p_Now) end)
 	local function road(p_Flag) return p_Flag ~= nil and (self.m_NoRoad[_FlagKey(p_Team, p_Flag.name)] or 0) <= p_Now and p_Flag or nil end
 	local s_Mounted = road(s_Attack) or road(s_Defend) -- none: the crews go as infantry
 	local s_Index = 0

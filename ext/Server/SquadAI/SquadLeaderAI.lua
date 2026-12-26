@@ -681,6 +681,17 @@ function SquadLeaderAI:_Update(p_State, p_Now)
 		if p_State.Armour ~= nil then _Report(p_State, 'executing', 'crews a ' .. p_State.Armour.Name) end
 		return
 	end
+	-- a crew without the leader: the rest of the squad goes on without it
+	if p_State.Armour ~= nil then
+		local function _Others(p_Bots)
+			local s_Others = {}
+			for _, l_Bot in ipairs(p_Bots) do
+				if not m_Armour:Busy(p_State, l_Bot.id) then s_Others[#s_Others + 1] = l_Bot end
+			end
+			return s_Others
+		end
+		s_All, s_Alive = _Others(s_All), _Others(s_Alive)
+	end
 
 	-- a ride before everything else: the driver keeps driving through contacts, nobody walks off while mounting
 	if m_Rides:Update(p_State, s_Leader, s_Alive, p_State.Phase ~= 'hold' and s_Target or nil, p_Now) then return end
