@@ -29,13 +29,14 @@ SquadLeaderAI = class('SquadLeaderAI')
 -- Kits are roles: the leader takes the squad leader kit, the first member the medic kit, the second the automatic
 -- rifleman kit, the rest rifleman (ammo bags) - handed to RealityMod on every spawn (Executor/RMSpawn).
 --
--- Not ported yet (docs/STATUS.md): the launcher hunt.
+-- Beside the phases: rides (Rides), armour crews (Armour), the launcher bot after enemy armour (LauncherHunt).
 
 local LOG = '[SquadLeaderAI] '
 local m_Bots = require('SquadAI/Bots')
 local m_ContactDrill = require('SquadAI/ContactDrill')
 local m_Rides = require('SquadAI/Rides')
 local m_Armour = require('SquadAI/Armour')
+local m_LauncherHunt = require('SquadAI/LauncherHunt')
 
 local TICK = 0.5               -- game seconds between squad updates
 local ARRIVE = 8.0             -- metres: the leader is at the objective
@@ -677,6 +678,15 @@ function SquadLeaderAI:_Update(p_State, p_Now)
 	-- care runs beside the phase; the carer is out of the formation while it works
 	self:_Care(p_State, s_Leader, s_All, s_Alive, p_Now)
 	local s_Carer = p_State.Care and p_State.Care.Carer or nil
+	-- the launcher bot after enemy armour: the rest of the squad goes on without it
+	local s_Hunter = m_LauncherHunt:Update(p_State, s_Alive, function(p_Bot) return p_Bot == s_Leader or p_Bot == s_Carer end, _KitOf, p_Now)
+	if s_Hunter ~= nil then
+		local s_Others = {}
+		for _, l_Bot in ipairs(s_Alive) do
+			if l_Bot ~= s_Hunter then s_Others[#s_Others + 1] = l_Bot end
+		end
+		s_Alive = s_Others
+	end
 	self:_Frozen(p_State, s_Leader, s_Alive, p_Now)
 	if m_ContactDrill:Update(p_State, s_Leader, s_Alive, s_Target, s_Carer,
 		function(p_Bot) return _Kit(self, p_Bot):lower():find('automatic') ~= nil end, p_Now) then
