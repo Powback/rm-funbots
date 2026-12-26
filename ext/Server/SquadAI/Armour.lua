@@ -32,6 +32,8 @@ local WALK_EVERY = 8.0         -- seconds between routes to the vehicle
 local ENTER_EVERY = 2.0        -- seconds between tries to get in
 local MOUNT_TIMEOUT = 180.0    -- seconds until the driver sits in it (it can be FIND_RANGE away)
 local MOUNT_WAIT = 30.0        -- seconds the driver waits for the others
+local MOUNT_NEAR = 60.0        -- metres from the vehicle: a crew member this close is still waited for...
+local MOUNT_LONG = 60.0        -- ... so many seconds: a LAV left half a second before its third man got in
 local DRIVE_RETRY = 10.0       -- seconds after a drive that failed
 local DRIVE_TRIES = 3          -- drives that fail in a row
 local FIGHT_FROM = 250.0       -- metres: stuck this close to the objective it fights from there
@@ -151,9 +153,10 @@ function Armour:_Claim(p_State, p_Armour, p_Pos, p_Now)
 end
 
 function Armour:_Mount(p_State, p_Armour, p_Crew, p_Kit, p_Here, p_Now)
-	local s_Driver, s_Aboard = nil, 0
+	local s_Driver, s_Aboard, s_Coming = nil, 0, false
 	for _, l_Bot in ipairs(p_Crew) do
 		local s_In, s_Seat = _Aboard(p_Armour, l_Bot)
+		s_Coming = s_Coming or not s_In and m_Bots:Flat(m_Bots:Pos(l_Bot), p_Here) < MOUNT_NEAR
 		if s_In then
 			s_Aboard = s_Aboard + 1
 			if s_Seat == 0 then s_Driver = l_Bot end
@@ -176,7 +179,7 @@ function Armour:_Mount(p_State, p_Armour, p_Crew, p_Kit, p_Here, p_Now)
 	end
 	if s_Driver ~= nil then
 		p_Armour.DriverSince = p_Armour.DriverSince or p_Now
-		if s_Aboard < #p_Crew and p_Now - p_Armour.DriverSince <= MOUNT_WAIT then return end
+		if s_Aboard < #p_Crew and p_Now - p_Armour.DriverSince <= (s_Coming and MOUNT_LONG or MOUNT_WAIT) then return end
 		p_Armour.Stage = 'drive'
 		_Log(p_State, string.format('the %s rolls with a crew of %d', p_Armour.Name, s_Aboard))
 	elseif p_Now - p_Armour.Since > MOUNT_TIMEOUT then

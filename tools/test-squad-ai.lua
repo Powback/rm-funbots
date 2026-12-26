@@ -217,6 +217,20 @@ f2.soldier.worldTransform.trans = V(510, 0, 0)
 sent = {}
 for _ = 1, 5 do tick(4) end
 check(frozen('P42') == 0, 'frozen: moved, watched afresh')
+-- a member at its post, as near as the mesh gets it: arrived once is arrived, however long ago
+local s_Bots = require('SquadAI/Bots')
+local s_State = SL.m_Squads['1:5']
+s_Bots:Walk(s_State, f3, V(520, 0, 6))
+fire('FunBots:CommandStatus', s_State.Cmd[43].Id, 'done', '1/1 arrived')
+f3.soldier.worldTransform.trans = V(520, 0, 0)
+sent = {}
+local s_Id, s_Clock = s_State.Cmd[43].Id, s_Bots.m_Now
+for _ = 1, 100 do s_Bots.m_Now = s_Bots.m_Now + 4; s_Bots:Prune(120.0, SL.m_Squads) end
+check(s_Bots:Status(s_Id) == 'done', 'a post held for minutes stays reached')
+s_State.Cmd[43] = nil
+s_Bots:Prune(120.0, SL.m_Squads)
+check(s_Bots:Status(s_Id) == nil, 'the status of an old command is forgotten')
+s_Bots.m_Now = s_Clock
 for _, q in ipairs({ f1, f2, f3 }) do q.squadId = 0 end
 
 -- kits by role

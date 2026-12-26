@@ -68,13 +68,14 @@ local function vehicle(id, x, z, kind)
 end
 -- fun-bots' side: moves end where they were sent, enter takes the first free seat, exit frees it, a drive waits for finish()
 local done, exits, full = 0, {}, 4
+local late = nil -- a player who is not there yet: he gets no seat
 local driving, drives = nil, 0
 local function carry()
 	for i = done + 1, #sent do
 		local c = sent[i].name == 'FunBots:Command' and sent[i].args[1]
 		local p = c and PlayerManager:GetPlayerById(c.targetId)
 		if c and c.kind == 'move' and c.x < 100 then p.soldier.worldTransform.trans = V(c.x, 0, c.z)
-		elseif c and c.kind == 'enter' then
+		elseif c and c.kind == 'enter' and c.targetId ~= late then
 			for _, v in ipairs(entities) do
 				if v.instanceId == c.vehicle then
 					for seat = 0, full - 1 do
@@ -202,6 +203,28 @@ second.transform, second.seats = nil, {}
 reset()
 run(3)
 check(logs('the T90 is gone') == 1 and released == 3)
+-- the third man: waited for while he is near, not when he is far away
+for l_Round, l_Case in ipairs({ { X = 840, Waits = true }, { X = 1000, Waits = false } }) do
+	SL:SetObjective(1, 1, { kind = 'defend', x = 1500, y = 0, z = 0, ref = 'B', orderId = 10 + l_Round })
+	run(200)
+	local s_Tank = vehicle(20 + l_Round, 804, 3, 'T90')
+	for i = 1, 6 do players[i].soldier.worldTransform.trans = V(800 + i, 0, 5) end
+	late = 6
+	players[6].soldier.worldTransform.trans = V(l_Case.X, 0, 5)
+	SL:SetObjective(1, 1, { kind = 'attack', x = 1500, y = 0, z = 0, ref = 'B', orderId = 20 + l_Round, armour = 'T90' })
+	logged = {}
+	for _ = 1, 40 do if s_Tank.seats[0] ~= nil and s_Tank.seats[1] ~= nil then break end run(1) end
+	check(s_Tank.seats[1] ~= nil, 'two aboard')
+	run(40)
+	check(logs('rolls with a crew of 2') == (l_Case.Waits and 0 or 1), 'after 40 s, the third man at ' .. l_Case.X)
+	late = nil
+	players[6].soldier.worldTransform.trans = V(803, 0, 5)
+	run(10)
+	check(logs('rolls with a crew of 3') == (l_Case.Waits and 1 or 0), 'the third man is in')
+	for i = 1, 6 do players[i].controlledControllable = nil end
+	s_Tank.transform, s_Tank.seats = nil, {}
+	run(3)
+end
 for _, l in ipairs(logged) do check(not l:find('ERROR', 1, true), l) end
 print = quiet
 print('PASS: key plan, claim, Crewman kit, crew of three, stand-off, next flag, stuck = out and on foot, infantry again, destroyed')

@@ -922,7 +922,7 @@ function SquadLeaderAI:OnUpdate()
 	-- a line per squad every STATUS_EVERY s: phase, leader, where it is, how far the members are from it
 	if s_Now - (self.m_LastReport or -1000.0) > STATUS_EVERY then
 		self.m_LastReport = s_Now
-		m_Bots:Prune(120.0)
+		m_Bots:Prune(120.0, self.m_Squads)
 		for _, l_State in pairs(self.m_Squads) do
 			if l_State.Objective ~= nil then
 				local s_All, s_Alive = m_Bots:Members(l_State.Team, l_State.Squad)
