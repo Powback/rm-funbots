@@ -29,13 +29,13 @@ SquadLeaderAI = class('SquadLeaderAI')
 -- Kits are roles: the leader takes the squad leader kit, the first member the medic kit, the second the automatic
 -- rifleman kit, the rest rifleman (ammo bags) - handed to RealityMod on every spawn (Executor/RMSpawn).
 --
--- Not ported yet (they need fun-bots internals the cross-mod API does not carry; docs/STATUS.md): armour crews
--- and the launcher hunt.
+-- Not ported yet (docs/STATUS.md): the launcher hunt.
 
 local LOG = '[SquadLeaderAI] '
 local m_Bots = require('SquadAI/Bots')
 local m_ContactDrill = require('SquadAI/ContactDrill')
 local m_Rides = require('SquadAI/Rides')
+local m_Armour = require('SquadAI/Armour')
 
 local TICK = 0.5               -- game seconds between squad updates
 local ARRIVE = 8.0             -- metres: the leader is at the objective
@@ -114,6 +114,7 @@ function SquadLeaderAI:__init()
 		end
 	end)
 	Events:Subscribe('RMCommander:LogisticsResult', self, self.OnLogisticsResult)
+	Events:Subscribe('RMCommander:VehicleSquadResult', self, self.OnVehicleSquadResult)
 	Events:Subscribe('RMCommander:SLOrder', self, self.OnSLOrder)
 end
 
@@ -284,6 +285,7 @@ function SquadLeaderAI:Release(p_Team, p_Squad)
 	s_State.Care = nil
 	s_State.Contact = nil
 	m_Rides:Drop(s_State, m_Bots:Now())
+	m_Armour:Drop(s_State, s_State.LeaderId, m_Bots:Now())
 	s_State.Placed = {}
 	s_State.Cmd = {}
 end
@@ -297,6 +299,8 @@ end
 function SquadLeaderAI:KitFor(p_PlayerId, p_Team, p_Squad)
 	local s_Id, s_Team, s_Squad = m_Bots:Int(p_PlayerId), m_Bots:Int(p_Team), m_Bots:Int(p_Squad)
 	if s_Squad == 0 then return nil end
+	local s_State = self.m_Squads[_Key(s_Team, s_Squad)]
+	if s_State ~= nil and m_Armour:IsCrew(s_State, s_Id) then return m_Armour:KitName() end
 	local s_Player = PlayerManager:GetPlayerById(s_Id)
 	if s_Player ~= nil and s_Player.isSquadLeader then return 'SquadLeader' end
 	local s_Members = {}
@@ -314,6 +318,13 @@ function SquadLeaderAI:OnLogisticsResult(p_PlayerId, p_What, p_Ok, p_Text)
 	if p_What == 'fob' or p_What == 'rally' or p_What == 'revive' or p_What == 'crates' then
 		_Log(string.format('%s by %d: %s %s', tostring(p_What), m_Bots:Int(p_PlayerId), p_Ok and 'ok' or 'no', tostring(p_Text)))
 	end
+end
+
+---RealityMod's answer to a key claim, a key release or a kit change (CommanderVehicleSquads).
+function SquadLeaderAI:OnVehicleSquadResult(p_PlayerId, p_What, p_Ok, p_Text)
+	local s_Player = PlayerManager:GetPlayerById(m_Bots:Int(p_PlayerId))
+	local s_State = s_Player ~= nil and self.m_Squads[_Key(s_Player.teamId, s_Player.squadId)] or nil
+	if s_State ~= nil and m_Bots:IsBot(s_Player) then m_Armour:OnResult(s_State, p_What, p_Ok, p_Text) end
 end
 
 -- ─── the squad leader's update ──────────────────────────────────────────────
@@ -617,6 +628,8 @@ function SquadLeaderAI:_Update(p_State, p_Now)
 	local s_All, s_Alive = m_Bots:Members(p_State.Team, p_State.Squad)
 	local s_Human = _HumanLeader(p_State.Team, p_State.Squad)
 	if s_Human ~= nil then
+		-- RealityMod's key is the human's business from now on
+		p_State.Armour = nil
 		if p_State.Ride ~= nil and #s_Alive > 0 and m_Rides:Update(p_State, s_Alive[1], s_Alive, nil, p_Now) then return end
 		if #s_Alive > 0 then self:_HumanLed(p_State, s_Human, s_Alive, p_Now) end
 		return
@@ -631,6 +644,7 @@ function SquadLeaderAI:_Update(p_State, p_Now)
 	if #s_Alive == 0 then
 		m_ContactDrill:Wiped(p_State, p_Now)
 		m_Rides:Drop(p_State, p_Now)
+		m_Armour:Drop(p_State, s_All[1] and s_All[1].id or nil, p_Now)
 		if s_Objective ~= nil and #s_All > 0 and not p_State.Done and p_State.Phase ~= 'hold' then _Report(p_State, 'failed', 'squad wiped out') end
 		if p_State.Phase ~= 'hold' then p_State.Phase = s_Objective and 'gather' or 'idle' end
 		p_State.Placed = {}
@@ -643,6 +657,12 @@ function SquadLeaderAI:_Update(p_State, p_Now)
 	if s_Leader == nil then return end
 	local s_LeaderPos = m_Bots:Pos(s_Leader)
 	local s_Target = Vec3(s_Objective.x, s_Objective.y or 0, s_Objective.z)
+
+	local function _KitOf(p_Bot) return _Kit(self, p_Bot) end
+	if m_Armour:Update(p_State, s_Objective, s_Leader, s_Alive, s_Target, _KitOf, p_Now) then
+		if p_State.Armour ~= nil then _Report(p_State, 'executing', 'crews a ' .. p_State.Armour.Name) end
+		return
+	end
 
 	-- a ride before everything else: the driver keeps driving through contacts, nobody walks off while mounting
 	if m_Rides:Update(p_State, s_Leader, s_Alive, p_State.Phase ~= 'hold' and s_Target or nil, p_Now) then return end

@@ -40,10 +40,8 @@ local SUPPLY_RANGE = 65.0     -- metres from a main spawn point: the leader load
 local SUPPLY_TIME = 660.0     -- seconds they last (RealityMod: 12 minutes)
 local ARMOUR_MIN_SQUADS = 3   -- squads needed before one becomes an armour crew
 local ARMOUR_SQUADS = 2       -- armour crews per team at most (one key each: the IFV and the tank)
--- HACK: the squad leader AI's vehicle crews are not ported onto fun-bots' cross-mod API yet (docs/STATUS.md), so a
--- squad given a vehicle key would only walk. Real fix: port the crews (fun-bots needs enter/drive commands), then
--- set this true again.
-local ARMOUR_CREWS = false
+-- RealityMod's VehicleIconType of what a Crewman crews: IFV, tank. The other keys are aircraft (no bot flies them here).
+local ARMOUR_ICONS = { [7] = 2, [14] = 1 } -- tanks first
 
 function CommanderAI:__init()
 	self.m_State = nil
@@ -102,7 +100,7 @@ function CommanderAI:OnSquadReport(p_Team, p_Squad, p_Kind, p_Text, p_X, p_Y, p_
 	for l_Key, l_Plan in pairs(self.m_Plan) do
 		local s_PlanTeam, s_PlanSquad = l_Key:match('^(%d+):(%d+)$')
 		s_PlanTeam, s_PlanSquad = tonumber(s_PlanTeam), tonumber(s_PlanSquad)
-		if s_PlanTeam == s_Team and s_PlanSquad ~= s_Squad and l_Plan.kind == 'defend' and (self.m_Support[l_Key] or 0) < s_Now then
+		if s_PlanTeam == s_Team and s_PlanSquad ~= s_Squad and l_Plan.kind == 'defend' and l_Plan.armour == nil and (self.m_Support[l_Key] or 0) < s_Now then
 			local _, s_Alive = m_Bots:Members(s_Team, s_PlanSquad)
 			local s_Leader = s_Alive[1]
 			if s_Leader ~= nil then
@@ -193,7 +191,7 @@ local function _Keys(p_State, p_Team)
 end
 
 ---Which squads crew armour and in what: a squad already holding a key keeps it; otherwise the last squads
----(highest ids, before logistics) take the free keys, tanks first. Needs ARMOUR_MIN_SQUADS squads so infantry
+---(highest ids, before logistics) take the free armour keys, tanks first. Needs ARMOUR_MIN_SQUADS squads so infantry
 ---remains. Returns squadId -> vehicle name.
 function CommanderAI._ArmourPlan(p_Keys, p_Squads, p_LogisticsSquad)
 	local s_Plan, s_Count = {}, 0
@@ -211,13 +209,13 @@ function CommanderAI._ArmourPlan(p_Keys, p_Squads, p_LogisticsSquad)
 	if #p_Squads < ARMOUR_MIN_SQUADS then return s_Plan end
 	local s_Free = {}
 	for _, l_Key in ipairs(p_Keys) do
-		if _Num(l_Key.squad) == 0 then s_Free[#s_Free + 1] = l_Key end
+		if _Num(l_Key.squad) == 0 and ARMOUR_ICONS[_Num(l_Key.icon)] ~= nil then s_Free[#s_Free + 1] = l_Key end
 	end
-	-- tanks first (RM's icon for a tank), then the rest in the published order
+	-- tanks first, then by name: the same key every time
 	table.sort(s_Free, function(p_A, p_B)
-		local s_A = (VehicleIconType ~= nil and _Num(p_A.icon) == VehicleIconType.Tank) and 0 or 1
-		local s_B = (VehicleIconType ~= nil and _Num(p_B.icon) == VehicleIconType.Tank) and 0 or 1
-		return s_A < s_B
+		local s_A, s_B = ARMOUR_ICONS[_Num(p_A.icon)], ARMOUR_ICONS[_Num(p_B.icon)]
+		if s_A ~= s_B then return s_A < s_B end
+		return tostring(p_A.name) < tostring(p_B.name)
 	end)
 	local s_Candidates = {}
 	for l_Index = #p_Squads, 1, -1 do
@@ -327,7 +325,7 @@ function CommanderAI:_PlanTeam(p_Team, p_Now)
 	if s_Logistics == 0 then s_LogisticsSquad = nil end
 
 	-- armour crews: the last squads take the team's keys (tanks first) and attack mounted
-	local s_Armour = ARMOUR_CREWS and CommanderAI._ArmourPlan(_Keys(s_State, p_Team), s_Squads, s_LogisticsSquad) or {}
+	local s_Armour = CommanderAI._ArmourPlan(_Keys(s_State, p_Team), s_Squads, s_LogisticsSquad)
 	local s_Index = 0
 	for _, l_Squad in ipairs(s_Squads) do
 		s_Index = s_Index + 1

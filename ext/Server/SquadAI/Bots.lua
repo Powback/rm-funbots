@@ -191,8 +191,9 @@ function Bots:Exit(p_State, p_Player)
 	return self:_Send(p_State, p_Player, 'exit')
 end
 
-function Bots:Drive(p_State, p_Player, p_Target)
-	return self:_Send(p_State, p_Player, 'drive', p_Target)
+---p_Near: metres from the point where the vehicle already stops (nil: as near as it gets).
+function Bots:Drive(p_State, p_Player, p_Target, p_Near)
+	return self:_Send(p_State, p_Player, 'drive', p_Target, { near = p_Near })
 end
 
 ---The vehicle a player sits in and the seat (0 = the driver's), or nil.
