@@ -80,6 +80,8 @@ local HURT_BELOW = 45          -- HP: a mate below this gets the medic
 local REVIVE_WAIT = 4.0        -- seconds a bot lies down before a medic goes (RM: a human would call)
 local AMMO_LOW_MAGS = 1        -- spare magazines below which a rifleman resupplies the mate
 local JAM_SECONDS = 6.0        -- a walking leader that has not moved JAM_MOVE for this long, with a member within
+local MAKE_WAY = 5.0           -- metres: a bot of another squad that is stuck this near the leader: it does not halt there
+local MAKE_WAY_STUCK = 3.0     -- seconds it has not got on
 local JAM_MOVE = 1.5           -- JAM_RANGE metres of it: the squad stands in its own way (a narrow corridor)
 local JAM_RANGE = 3.0
 local JAM_FILE = 12.0          -- seconds every member then walks to the objective by itself
@@ -582,6 +584,18 @@ local function _Jam(p_State, p_LeaderPos, p_Members, p_Halted, p_Now)
 	return true
 end
 
+---Does the leader stand in the way of another squad? A leader who halted at the end of a gangway for his stragglers kept
+---four squads on it for minutes at a time.
+local function _InTheWay(p_State, p_LeaderPos)
+	for _, l_Player in pairs(PlayerManager:GetPlayersByTeam(p_State.Team)) do
+		if l_Player.squadId ~= p_State.Squad and m_Bots:IsBot(l_Player) and m_Bots:Alive(l_Player) then
+			local s_Row = m_Bots:State(l_Player)
+			if s_Row ~= nil and (tonumber(s_Row.stk) or 0) >= MAKE_WAY_STUCK and m_Bots:Pos(l_Player):Distance(p_LeaderPos) <= MAKE_WAY then return true end
+		end
+	end
+	return false
+end
+
 ---The leader's pace on the move: true = halt now. p_State.WaitSince is set while it halts.
 local function _Pace(p_State, p_Median, p_Now)
 	if p_State.WaitSince == nil then
@@ -727,7 +741,7 @@ function SquadLeaderAI:_Update(p_State, p_Now)
 		end
 		local s_Median = _Median(s_Distances)
 		local s_Waited = p_Now - p_State.GatherSince
-		if s_Together or (s_Waited > GATHER_WAIT and s_Median <= GATHER_RANGE) or s_Waited > GATHER_MAX
+		if s_Together or _InTheWay(p_State, s_LeaderPos) or (s_Waited > GATHER_WAIT and s_Median <= GATHER_RANGE) or s_Waited > GATHER_MAX
 			or m_Bots:Flat(s_LeaderPos, s_Target) < ARRIVE * 3 then
 			p_State.Phase = 'move'
 			p_State.LeaderCmd = nil
@@ -817,7 +831,11 @@ function SquadLeaderAI:_Update(p_State, p_Now)
 		end
 		-- Pacing by the median member distance: halt above PACE_HALT, walk on at PACE_GO, or when the squad has
 		-- not closed in by 2 m for PACE_STALL s (then no halt for PACE_COOLDOWN: a stuck squad still gets there).
-		if _Pace(p_State, _Median(s_Distances), p_Now) then
+		local s_Halt = _Pace(p_State, _Median(s_Distances), p_Now)
+		if s_Halt and _InTheWay(p_State, s_LeaderPos) then
+			s_Halt, p_State.WaitSince, p_State.WaitedAt = false, nil, p_Now
+		end
+		if s_Halt then
 			m_Bots:Hold(p_State, s_Leader)
 			p_State.LeaderCmd = nil
 			self:_Rally(p_State, s_Leader, s_Alive, p_Now)
