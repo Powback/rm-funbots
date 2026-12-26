@@ -165,7 +165,8 @@ function LauncherHunt:Update(p_State, p_Alive, p_Busy, p_Kit, p_Now)
 	local s_End = s_Bot == nil and 'the hunter died' or (s_Target == nil and 'it is gone or out of sight')
 		or (p_Now - s_Hunt.Since > HUNT_TIME and 'out of time') or nil
 	if s_End ~= nil then
-		_Log(p_State, string.format('launcher hunt ends after %d s, %d times told to fire: %s', math.floor(p_Now - s_Hunt.Since), s_Hunt.Fired, s_End))
+		_Log(p_State, string.format('launcher hunt ends after %d s, %d times told to fire%s: %s', math.floor(p_Now - s_Hunt.Since), s_Hunt.Fired,
+			s_Hunt.Refused ~= nil and string.format(', %d times it could not (%s)', s_Hunt.Refused, tostring(s_Hunt.Why)) or '', s_End))
 		p_State.Hunt, p_State.HuntChecked = nil, p_Now + REST
 		p_State.Placed[s_Hunt.BotId] = nil -- its place in the squad again
 		return nil
@@ -176,7 +177,8 @@ function LauncherHunt:Update(p_State, p_Alive, p_Busy, p_Kit, p_Now)
 	if s_Distance >= FIRE_MIN and s_Distance <= SPOT_MAX and p_Now - s_Hunt.FiredAt >= FIRE_EVERY and _ClearLine(s_Here, s_Vehicle) then
 		s_Hunt.FiredAt, s_Hunt.Fired, s_Hunt.SpotAt = p_Now, s_Hunt.Fired + 1, p_Now
 		m_Bots:Hold(p_State, s_Bot)
-		m_Bots:Fire(p_State, s_Bot, s_Target.Entity:GetPlayerInEntry(0).id, FIRE_TIME)
+		local s_Status, s_Note = m_Bots:Status(m_Bots:Fire(p_State, s_Bot, s_Target.Entity:GetPlayerInEntry(0).id, FIRE_TIME))
+		if s_Status == 'failed' then s_Hunt.Refused, s_Hunt.Why = (s_Hunt.Refused or 0) + 1, s_Note end
 		return s_Bot
 	end
 	local s_Cmd = p_State.Cmd[s_Bot.id]

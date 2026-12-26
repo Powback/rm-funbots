@@ -159,8 +159,10 @@ end
 ---Covering fire at a player for some seconds. Not a movement: the bot keeps its current command.
 function Bots:Fire(p_State, p_Player, p_TargetId, p_Seconds)
 	self.m_Seq = self.m_Seq + 1
-	Events:Dispatch('FunBots:Command', { id = string.format('sq%d.%d', self:Int(p_State.OrderId or 0), self.m_Seq), team = p_State.Team,
+	local s_Id = string.format('sq%d.%d', self:Int(p_State.OrderId or 0), self.m_Seq)
+	Events:Dispatch('FunBots:Command', { id = s_Id, team = p_State.Team,
 		targetKind = 'unit', targetId = p_Player.id, kind = 'fire', at = p_TargetId, seconds = p_Seconds, quiet = true })
+	return s_Id
 end
 
 ---Straight to a point a few metres away (a formation slot): no route.
