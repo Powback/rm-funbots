@@ -262,9 +262,10 @@ function SquadAdapter:ScoreSquadForBot(p_TeamId, p_SquadId)
 		end
 	end
 
-	-- Prefer squads that have room but aren't empty (unless we need to start filling)
-	if s_PlayerCount > 0 and s_PlayerCount < s_MaxSquadSize - 2 then
-		s_Score = s_Score + 30
+	-- Fill a squad before opening the next: Project Reality squads are full squads (up to 8). The fuller a started
+	-- squad that still has room, the better; an empty one only gets bots when every started one is full.
+	if s_PlayerCount > 0 then
+		s_Score = s_Score + 30 + s_PlayerCount * 10
 	end
 
 	-- Slight preference for infantry squads
