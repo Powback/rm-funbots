@@ -26,11 +26,15 @@ function Bots:__init()
 	self.m_Status = {} -- command id -> { Status, Note, At }
 	self.m_State = {}  -- player id -> fun-bots' last BotState row (+ At)
 	self.m_StateAsked = -1000.0
+	-- No events to other mods while a map loads: they wait for each mod's lock, the loading thread holds one of them and
+	-- wants ours, and the server hangs for good (28 December 2026).
+	self.m_LevelUp = (SharedUtils:GetLevelName() or '') ~= ''
+	Events:Subscribe('Level:Loaded', self, function(p_Self) p_Self.m_LevelUp, p_Self.m_StateAsked = true, -1000.0 end)
 	Events:Subscribe('UpdateManager:Update', self, function(p_Self, p_DeltaTime, p_Pass)
 		if p_Pass ~= UpdatePass.UpdatePass_PostFrame then return end
 		p_Self.m_Now = p_Self.m_Now + p_DeltaTime
 		-- fun-bots' per-bot state sample, once a game second (its lease ends 30 s after the last ask)
-		if p_Self.m_Now - p_Self.m_StateAsked > STATE_RENEW then
+		if p_Self.m_LevelUp and p_Self.m_Now - p_Self.m_StateAsked > STATE_RENEW then
 			p_Self.m_StateAsked = p_Self.m_Now
 			Events:Dispatch('FunBots:BotStateMode', STATE_EVERY)
 		end
@@ -38,7 +42,7 @@ function Bots:__init()
 	Events:Subscribe('FunBots:CommandStatus', self, self.OnCommandStatus)
 	Events:Subscribe('FunBots:BotState', self, self.OnBotState)
 	Events:Subscribe('FunBots:Ready', self, function(p_Self) p_Self.m_StateAsked = -1000.0 end)
-	Events:Subscribe('Level:Destroy', self, function(p_Self) p_Self.m_Status = {}; p_Self.m_State = {} end)
+	Events:Subscribe('Level:Destroy', self, function(p_Self) p_Self.m_LevelUp = false; p_Self.m_Status = {}; p_Self.m_State = {} end)
 end
 
 function Bots:OnBotState(p_Rows)

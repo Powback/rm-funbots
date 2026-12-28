@@ -41,6 +41,7 @@ local function player(id, team, squad, x, z, bot, leader)
 	players[#players + 1] = p
 	return p
 end
+SharedUtils = { GetLevelName = function() return 'Levels/XP1_001/XP1_001' end }
 PlayerManager = {
 	GetPlayers = function() return players end,
 	GetPlayerById = function(_, id) for _, p in ipairs(players) do if p.id == id then return p end end end,
