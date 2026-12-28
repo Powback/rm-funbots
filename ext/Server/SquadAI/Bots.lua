@@ -223,10 +223,16 @@ function Bots:Status(p_Id)
 	return s_Status and s_Status.Status or nil, s_Status and s_Status.Note or nil
 end
 
----Forget statuses older than p_Age game seconds (called now and then).
-function Bots:Prune(p_Age)
+---Forget statuses older than p_Age game seconds (called now and then), but not of a command a bot still has: one that
+---had held its post for three minutes counted as not arrived, and as frozen.
+---@param p_Squads table<any, { Cmd: table<integer, { Id: string }> }>
+function Bots:Prune(p_Age, p_Squads)
+	local s_Kept = {}
+	for _, l_State in pairs(p_Squads) do
+		for _, l_Cmd in pairs(l_State.Cmd) do s_Kept[l_Cmd.Id] = true end
+	end
 	for l_Id, l_Status in pairs(self.m_Status) do
-		if self.m_Now - l_Status.At > p_Age then self.m_Status[l_Id] = nil end
+		if self.m_Now - l_Status.At > p_Age and not s_Kept[l_Id] then self.m_Status[l_Id] = nil end
 	end
 end
 

@@ -183,6 +183,28 @@ tick(5)
 check(logs('no vehicle route') == 1)
 tick(200)
 check(logs('mounting a vehicle') == 3, 'that vehicle is left alone for a while')
+-- stuck: left alone until somebody moved it; and where the drivable ground ends far short of the objective they walk
+driving = nil
+tick(300)
+check(driving ~= nil and logs('mounting a vehicle') == 4, 'a fourth ride')
+fire('FunBots:CommandStatus', driving.id, 'failed', 'stuck at (20, 0, 0), 880 m from the point')
+tick(600)
+check(logs('mounting a vehicle') == 4, 'a stuck vehicle is no ride')
+truck.transform.trans = V(40, 0, 0)
+driving = nil
+tick(60)
+check(driving ~= nil and logs('mounting a vehicle') == 5, 'moved: a ride again')
+fire('FunBots:CommandStatus', driving.id, 'failed', 'the drivable ground ends 790 m from the objective, only 60 m closer than here')
+tick(700)
+check(logs('mounting a vehicle') == 5, 'a ride that ends far short is no ride')
+-- the first answer says it: 130 m nearer is no ride, everybody out before it rolls
+SL:SetObjective(1, 1, { kind = 'attack', x = 150, y = 0, z = 900, ref = 'D', orderId = 12 })
+driving, exits = nil, {}
+tick(200)
+check(driving ~= nil and logs('mounting a vehicle') == 6, 'a ride to another place')
+fire('FunBots:CommandStatus', driving.id, 'executing', '130 m of driving ends 770 m from the objective')
+tick(10)
+check(logs('no ride after all') == 1 and #exits == 4 and truck.seats[0] == nil, 'out again: ' .. #exits)
 for _, l in ipairs(logged) do check(not l:find('ERROR', 1, true), l) end
 print = quiet
 print("PASS: transports only, the leader's wheel first, waits 15 s, no seat = walks, halt, out one per tick with the driver last, driver dead, no route")
