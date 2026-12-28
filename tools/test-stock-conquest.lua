@@ -12,7 +12,7 @@ local points = {}
 EntityManager = { GetIterator = function() local i = 0; return { Next = function() i = i + 1; return points[i] end } end }
 CapturePointEntity = function(e) return e end
 CapturePointEntityData = function(d) return d end
-local function point(name, x, team, hq) return { name = name, team = team, isControlled = team ~= 0, data = { isHQ = hq or false },
+local function point(name, x, team, hq) return { name = name, team = team, isControlled = team ~= 0, data = { capturableType = hq and 1 or 0 },
 	transform = { trans = { x = x, y = 0, z = 0 } } } end
 print = (function(p) return function(s) if not tostring(s):match('^%[') then p(s) end end end)(print)
 dofile(HERE .. '/ext/Server/SquadAI/StockConquest.lua')

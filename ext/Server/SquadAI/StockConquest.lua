@@ -15,6 +15,7 @@ local m_Bots = require('SquadAI/Bots')
 local m_CommanderAI = require('SquadAI/CommanderAI')
 
 local INTERVAL = 1.0
+local HEADQUARTERS = 1 -- capturableType of a base, it can't be captured
 local REALITYMOD_GONE = 5.0 -- seconds without a state from RealityMod
 
 function StockConquest:__init()
@@ -35,7 +36,7 @@ local function _ReadPoints()
 		local s_Point = CapturePointEntity(s_Entity)
 		local s_Position = s_Point.transform.trans
 		local s_Row = { name = s_Point.name, x = s_Position.x, y = s_Position.y, z = s_Position.z }
-		if CapturePointEntityData(s_Point.data).isHQ then
+		if CapturePointEntityData(s_Point.data).capturableType == HEADQUARTERS then
 			s_Row.team = s_Point.team
 			s_Bases[#s_Bases + 1] = s_Row
 		else
@@ -91,7 +92,13 @@ function StockConquest:OnUpdate(p_DeltaTime, p_Pass)
 	if s_Now - self.m_RealityModAt < REALITYMOD_GONE then return end
 
 	local s_State = StockConquest._State(_ReadPoints())
-	if s_State == nil then return end
+	if s_State == nil then
+		if self.m_FlagCount ~= -1 then
+			self.m_FlagCount = -1
+			print('[StockConquest] no flags with a base on each side, the AI commander has no plan for this round')
+		end
+		return
+	end
 	if self.m_FlagCount ~= #s_State.flags then
 		self.m_FlagCount = #s_State.flags
 		print('[StockConquest] no RealityMod: the AI commander plans with the ' .. self.m_FlagCount .. ' flags of this round')
