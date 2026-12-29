@@ -11,7 +11,9 @@
 --
 -- RealityMod's kits hand out gadgets under asset names fun-bots lists under other names: they go to fun-bots as
 -- weapon aliases (FunBots:WeaponAliases), and its armour has a driver without a gun (FunBots:VehicleSeats).
--- fun-bots fills squads of four: RealityMod's are bigger (FunBots:SquadSize). All sent on load and again whenever fun-bots (re)loads (FunBots:Ready).
+-- fun-bots fills squads of four: RealityMod's are bigger (FunBots:SquadSize). All sent on load and again whenever fun-bots (re)loads
+-- (FunBots:Ready), but only with RealityMod on the server: a stock squad has four places (the bots sent there after that
+-- ended up in no squad), and the driver of stock armour does have a gun.
 
 local LOG = '[CommanderExecutor] '
 
@@ -41,6 +43,7 @@ function RMSpawn:__init()
 	self.m_Asked = {} -- playerId -> the kit asked for at its last spawn (its squad role)
 	self.m_Logged = {}
 	self.m_Refusals = {}
+	self.m_IsSetUp = false
 
 	Events:Subscribe('Extension:Loaded', self, self.SendSetup)
 	Events:Subscribe('FunBots:Ready', self, self.SendSetup)
@@ -50,7 +53,17 @@ function RMSpawn:__init()
 	Events:Subscribe('FunBots:BotLoadout', self, self.OnBotLoadout)
 end
 
+---@return boolean
+local function _HasRealityMod()
+	for _, l_Name in ipairs(RCON:SendCommand('modList.List') or {}) do
+		if tostring(l_Name):lower() == 'realitymod' then return true end
+	end
+	return false
+end
+
 function RMSpawn:SendSetup()
+	if not self.m_IsSetUp and not _HasRealityMod() then return end
+	self.m_IsSetUp = true
 	Events:Dispatch('FunBots:WeaponAliases', WEAPON_ALIASES)
 	Events:Dispatch('FunBots:SquadSize', SQUAD_SIZE)
 	for _, l_Name in ipairs(ARMOUR) do Events:Dispatch('FunBots:VehicleSeats', l_Name, CREW_SEATS) end
@@ -58,6 +71,11 @@ end
 
 function RMSpawn:OnRMState(p_State)
 	if type(p_State) == 'table' and type(p_State.kits) == 'table' then self.m_Kits = p_State.kits end
+	-- it runs, whatever its folder is called
+	if not self.m_IsSetUp then
+		self.m_IsSetUp = true
+		self:SendSetup()
+	end
 	if SPAWN_THROUGH_REALITYMOD then
 		Events:Dispatch('FunBots:SpawnExternally', 'rm-funbots', LEASE)
 	end

@@ -332,7 +332,7 @@ function CommanderAI:_PlanTeam(p_Team, p_Now)
 	local s_Count = #s_Squads
 	local s_Attackers = s_Attack and math.max(1, math.floor(s_Count * ATTACK_SHARE + 0.5)) or 0
 	if s_Attack and s_Defend and s_Count >= 2 then s_Attackers = math.min(s_Attackers, s_Count - 1) end
-	local s_Logistics = (s_Count >= FOB_MIN_SQUADS and s_Attack ~= nil and s_Defend ~= nil) and 1 or 0
+	local s_Logistics = (s_State.hasFobs ~= false and s_Count >= FOB_MIN_SQUADS and s_Attack ~= nil and s_Defend ~= nil) and 1 or 0
 	-- a FOB only where none of ours stands already near the front
 	if s_Logistics == 1 then
 		for _, l_Fob in ipairs(s_State.fobs or {}) do
