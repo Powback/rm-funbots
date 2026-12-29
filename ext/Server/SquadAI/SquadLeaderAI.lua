@@ -380,11 +380,12 @@ function SquadLeaderAI:_Care(p_State, p_Leader, p_All, p_Alive, p_Now)
 	-- one care task at a time: revive beats heal beats ammo; the carer is the medic (or a rifleman for ammo)
 	local s_Care = p_State.Care
 	if s_Care ~= nil then
-		local s_Carer, s_Target = s_Care.Carer, s_Care.Target
+		-- by id: asking a player who has left the server for anything is an error, every second and for good
+		local s_Carer, s_Target = PlayerManager:GetPlayerById(s_Care.Carer), PlayerManager:GetPlayerById(s_Care.Target)
 		local s_CarerPos = m_Bots:Alive(s_Carer) and m_Bots:Pos(s_Carer) or nil
 		local s_TargetPos = nil
 		if s_Care.What == 'revive' then
-			local s_Corpse = s_Target.corpse
+			local s_Corpse = s_Target and s_Target.corpse
 			if s_Corpse ~= nil and s_Corpse.isManDown and not s_Corpse.isDead then s_TargetPos = s_Corpse.worldTransform.trans end
 		else
 			s_TargetPos = m_Bots:Alive(s_Target) and m_Bots:Pos(s_Target) or nil
@@ -395,7 +396,7 @@ function SquadLeaderAI:_Care(p_State, p_Leader, p_All, p_Alive, p_Now)
 		if not s_Over and s_Care.What == 'revive' and s_Target.soldier ~= nil then s_Over = true end
 		if s_Over then
 			p_State.Care = nil
-			p_State.Placed[s_Carer.id] = nil -- it gets a fresh position
+			p_State.Placed[s_Care.Carer] = nil -- it gets a fresh position
 			return
 		end
 		if s_CarerPos:Distance(s_TargetPos) > (s_Care.What == 'revive' and REVIVE_RANGE or CARE_RANGE) then
@@ -433,7 +434,7 @@ function SquadLeaderAI:_Care(p_State, p_Leader, p_All, p_Alive, p_Now)
 			if l_Bot ~= s_Medic and l_Bot.soldier == nil and s_Corpse ~= nil and s_Corpse.isManDown and not s_Corpse.isDead then
 				p_State.DownSince[l_Bot.id] = p_State.DownSince[l_Bot.id] or p_Now
 				if p_Now - p_State.DownSince[l_Bot.id] >= REVIVE_WAIT and s_MedicPos:Distance(s_Corpse.worldTransform.trans) < 80.0 then
-					p_State.Care = { What = 'revive', Carer = s_Medic, Target = l_Bot, Since = p_Now }
+					p_State.Care = { What = 'revive', Carer = s_Medic.id, Target = l_Bot.id, Since = p_Now }
 					_Log(string.format('squad %d/%d: revive %s -> %s', p_State.Team, p_State.Squad, s_Medic.name, l_Bot.name))
 					return
 				end
@@ -443,7 +444,7 @@ function SquadLeaderAI:_Care(p_State, p_Leader, p_All, p_Alive, p_Now)
 		end
 		for _, l_Bot in ipairs(p_Alive) do
 			if l_Bot ~= s_Medic and l_Bot.soldier.health < HURT_BELOW and s_MedicPos:Distance(m_Bots:Pos(l_Bot)) < 60.0 then
-				p_State.Care = { What = 'heal', Carer = s_Medic, Target = l_Bot, Since = p_Now }
+				p_State.Care = { What = 'heal', Carer = s_Medic.id, Target = l_Bot.id, Since = p_Now }
 				_Log(string.format('squad %d/%d: heal %s -> %s', p_State.Team, p_State.Squad, s_Medic.name, l_Bot.name))
 				return
 			end
@@ -456,7 +457,7 @@ function SquadLeaderAI:_Care(p_State, p_Leader, p_All, p_Alive, p_Now)
 				local s_Kit = _Kit(self, l_Giver):lower()
 				if l_Giver ~= l_Bot and l_Giver ~= p_Leader and s_Kit:find('rifleman') and not s_Kit:find('automatic')
 					and m_Bots:Pos(l_Giver):Distance(m_Bots:Pos(l_Bot)) < 60.0 then
-					p_State.Care = { What = 'resupply', Carer = l_Giver, Target = l_Bot, Since = p_Now }
+					p_State.Care = { What = 'resupply', Carer = l_Giver.id, Target = l_Bot.id, Since = p_Now }
 					_Log(string.format('squad %d/%d: resupply %s -> %s', p_State.Team, p_State.Squad, l_Giver.name, l_Bot.name))
 					return
 				end
@@ -705,7 +706,7 @@ function SquadLeaderAI:_Update(p_State, p_Now)
 
 	-- care runs beside the phase; the carer is out of the formation while it works
 	self:_Care(p_State, s_Leader, s_All, s_Alive, p_Now)
-	local s_Carer = p_State.Care and p_State.Care.Carer or nil
+	local s_Carer = p_State.Care and PlayerManager:GetPlayerById(p_State.Care.Carer) or nil
 	-- the launcher bot after enemy armour: the rest of the squad goes on without it
 	local s_Hunter = m_LauncherHunt:Update(p_State, s_Alive, function(p_Bot) return p_Bot == s_Leader or p_Bot == s_Carer end, _KitOf, p_Now)
 	if s_Hunter ~= nil then

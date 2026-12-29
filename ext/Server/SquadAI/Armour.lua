@@ -215,7 +215,7 @@ end
 function Armour:_Claim(p_State, p_Armour, p_Pos, p_Now)
 	if p_Armour.Claimed then
 		p_Armour.Stage, p_Armour.Since = p_Armour.Vehicle ~= nil and 'mount' or 'wait', p_Now
-		if p_State.Care ~= nil and p_Armour.Crew[p_State.Care.Carer.id] then p_State.Care = nil end
+		if p_State.Care ~= nil and p_Armour.Crew[p_State.Care.Carer] then p_State.Care = nil end
 		_Report(p_State, 'mount', 'crew for ' .. p_Armour.Name, p_Pos)
 	elseif p_Armour.Refused or p_Now - p_Armour.Since > CLAIM_WAIT then
 		p_State.Armour = nil

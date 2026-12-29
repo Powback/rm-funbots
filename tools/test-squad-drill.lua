@@ -185,6 +185,15 @@ end
 check(revives() == 0, 'not from afar')
 at(players[2], 351.5); tick(1)
 check(revives() >= 1, 'revives from 3.5 m')
+
+-- the downed mate leaves the server (a bot makes room for a player who joins): his object is gone, the squad goes on
+table.remove(players, 4)
+for l_Key in pairs(s_Down) do s_Down[l_Key] = nil end
+setmetatable(s_Down, { __index = function() error('Attempted to access a destroyed player object.') end })
+sent = {}
+tick(70)
+for _, l_Line in ipairs(logged) do check(not l_Line:find('destroyed', 1, true), 'the squad goes on without him: ' .. l_Line) end
+check(revives() == 0 and #sent > 0, 'nobody is sent to him any more, the others still get their orders')
 for _, l_Line in ipairs(logged) do check(not l_Line:find('ERROR', 1, true), l_Line) end
 print = quiet
-print('PASS: base of fire (from position, cover, covering fire), bounds, flank on either side, assault, stragglers without a role, 50 s limit, 40 s cooldown, covering fire is no sighting, fall back, no drill within 70 m of the objective; the medic gets to a downed mate')
+print('PASS: base of fire (from position, cover, covering fire), bounds, flank on either side, assault, stragglers without a role, 50 s limit, 40 s cooldown, covering fire is no sighting, fall back, no drill within 70 m of the objective; the medic gets to a downed mate, and the squad goes on when that mate leaves')
