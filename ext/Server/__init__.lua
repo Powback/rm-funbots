@@ -6,6 +6,7 @@
 --   SquadAI/SquadLeaderAI       the RM squad doctrine: a bot squad runs the commander's objective as a squad
 --                               (gather, move in formation, take posts, care, rally, FOB; human squad leaders' markers)
 --   SquadAI/CommanderAI         the AI commander of a team without a human one (RealityMod's state -> squad objectives)
+--   SquadAI/Insurgency          what the squads do in an Insurgency round: search and destroy caches, guard them
 --   SquadAI/StockConquest       the flags of a normal Conquest round for the AI commander while RealityMod is not running
 --   Executor/CommanderExecutor  rm-commander's orders (RMCommander:*) carried out as fun-bots commands; automatic
 --                               orders go to the SquadLeaderAI

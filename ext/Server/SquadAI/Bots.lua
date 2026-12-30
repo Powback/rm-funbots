@@ -141,8 +141,26 @@ end
 
 -- ─── commands ───────────────────────────────────────────────────────────────
 
----Send one FunBots:Command for one bot and remember it as the bot's current command in p_State.Cmd.
+---Is it a real point? A NaN out of some calculation must never become the place a bot walks to or aims at.
+local function _IsPoint(p_Point)
+	for _, l_Axis in ipairs({ 'x', 'y', 'z' }) do
+		local s_Value = p_Point[l_Axis]
+		if s_Value == nil and l_Axis == 'y' then s_Value = 0 end -- a point on the map
+		if type(s_Value) ~= 'number' or s_Value ~= s_Value or math.abs(s_Value) == math.huge then return false end
+	end
+	return true
+end
+
+---Send one FunBots:Command for one bot and remember it as the bot's current command in p_State.Cmd. Without a real
+---point nothing is sent, the bot keeps the command it has.
 function Bots:_Send(p_State, p_Player, p_Kind, p_Target, p_Extra)
+	if p_Target ~= nil and not _IsPoint(p_Target) or p_Extra ~= nil and p_Extra.cover ~= nil and not _IsPoint(p_Extra.cover) then
+		if not self.m_BadPoint then
+			self.m_BadPoint = true
+			print('[Bots] a ' .. p_Kind .. ' command without a real position was not sent (logged once)')
+		end
+		return nil
+	end
 	self.m_Seq = self.m_Seq + 1
 	local s_Id = string.format('sq%d.%d', self:Int(p_State.OrderId or 0), self.m_Seq)
 	local s_Command = { id = s_Id, team = p_State.Team, targetKind = 'unit', targetId = p_Player.id, kind = p_Kind, quiet = true }

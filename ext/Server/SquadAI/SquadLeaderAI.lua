@@ -37,6 +37,7 @@ local m_ContactDrill = require('SquadAI/ContactDrill')
 local m_Rides = require('SquadAI/Rides')
 local m_Armour = require('SquadAI/Armour')
 local m_LauncherHunt = require('SquadAI/LauncherHunt')
+local m_Demolition = require('SquadAI/Demolition')
 
 local TICK = 0.5               -- game seconds between squad updates
 local ARRIVE = 8.0             -- metres: the leader is at the objective
@@ -90,6 +91,8 @@ local FROZEN_MOVE = 1.5        -- metres
 local STATUS_EVERY = 30.0      -- seconds between the per-squad log lines
 local TRACE_EVERY = 5.0        -- seconds between the per-member trace lines of a moving squad (fun-bots' BotState)
 
+-- Insurgency, the side that destroys the caches: one squad mate has the C4 (RealityMod allows three a team)
+local KIT_ROLES_C4 = { 'Medic', 'CombatEngineer', 'AutomaticRifleman', 'LightAntiTank', 'Rifleman', 'Rifleman', 'Rifleman', 'Rifleman' }
 local KIT_ROLES = { 'Medic', 'AutomaticRifleman', 'LightAntiTank', 'Rifleman', 'Rifleman', 'Rifleman', 'Rifleman', 'Rifleman' }
 
 -- a human squad leader's SL marker (RealityMod MarkerType): Attack = assault there, Move/Observe/Defend = go and hold
@@ -108,6 +111,7 @@ function SquadLeaderAI:__init()
 	Events:Subscribe('Level:Destroy', self, function(p_Self) p_Self.m_Squads = {} end)
 	Events:Subscribe('RMCommander:RMState', self, function(p_Self, p_State)
 		if type(p_State) == 'table' and type(p_State.kits) == 'table' then p_Self.m_Kits = p_State.kits end
+		p_Self.m_Insurgency = type(p_State) == 'table' and type(p_State.caches) == 'table'
 	end)
 	-- a respawn clears fun-bots' command on the bot (ResetSpawnVars): it needs its command again
 	Events:Subscribe('Player:Respawn', self, function(p_Self, p_Player)
@@ -290,6 +294,7 @@ function SquadLeaderAI:Release(p_Team, p_Squad)
 	s_State.Phase = 'idle'
 	s_State.Care = nil
 	s_State.Contact = nil
+	s_State.Demolition = nil
 	m_Rides:Drop(s_State, m_Bots:Now())
 	m_Armour:Drop(s_State, s_State.LeaderId, m_Bots:Now())
 	s_State.Placed = {}
@@ -314,8 +319,9 @@ function SquadLeaderAI:KitFor(p_PlayerId, p_Team, p_Squad)
 		if m_Bots:IsBot(l_Player) and not l_Player.isSquadLeader then s_Members[#s_Members + 1] = l_Player.id end
 	end
 	table.sort(s_Members)
+	local s_Roles = self.m_Insurgency and s_Team == 1 and KIT_ROLES_C4 or KIT_ROLES
 	for l_Index, l_Member in ipairs(s_Members) do
-		if l_Member == s_Id then return KIT_ROLES[l_Index] or 'Rifleman' end
+		if l_Member == s_Id then return s_Roles[l_Index] or 'Rifleman' end
 	end
 	return 'Rifleman'
 end
@@ -323,6 +329,10 @@ end
 function SquadLeaderAI:OnLogisticsResult(p_PlayerId, p_What, p_Ok, p_Text)
 	if p_What == 'fob' or p_What == 'rally' or p_What == 'revive' or p_What == 'crates' then
 		_Log(string.format('%s by %d: %s %s', tostring(p_What), m_Bots:Int(p_PlayerId), p_Ok and 'ok' or 'no', tostring(p_Text)))
+	elseif p_What == 'c4' then
+		local s_Id = m_Bots:Int(p_PlayerId)
+		_Log(string.format('c4 by %d: %s %s', s_Id, p_Ok and 'ok' or 'no', tostring(p_Text)))
+		for _, l_State in pairs(self.m_Squads) do m_Demolition:OnResult(l_State, s_Id, p_Ok, m_Bots:Now()) end
 	end
 end
 
@@ -712,6 +722,15 @@ function SquadLeaderAI:_Update(p_State, p_Now)
 		local s_Others = {}
 		for _, l_Bot in ipairs(s_Alive) do
 			if l_Bot ~= s_Hunter then s_Others[#s_Others + 1] = l_Bot end
+		end
+		s_Alive = s_Others
+	end
+	-- the engineer at a weapon cache, likewise
+	local s_Engineer = m_Demolition:Update(p_State, s_Objective, s_Alive, function(p_Bot) return p_Bot == s_Leader or p_Bot == s_Carer end, _KitOf, p_Now)
+	if s_Engineer ~= nil then
+		local s_Others = {}
+		for _, l_Bot in ipairs(s_Alive) do
+			if l_Bot ~= s_Engineer then s_Others[#s_Others + 1] = l_Bot end
 		end
 		s_Alive = s_Others
 	end
