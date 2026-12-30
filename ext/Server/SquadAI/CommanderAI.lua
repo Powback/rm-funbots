@@ -12,6 +12,9 @@ CommanderAI = class('CommanderAI')
 --                      runs logistics: a FOB between the defended and the attacked flag, built from supplies
 --                      carried from main
 --   after the round    hold
+--   Insurgency         no flags: SquadAI/Insurgency says what the squads do (search and destroy caches, guard them);
+--                      logistics and armour as above, towards the cache
+--   Skirmish           flags in a lane, like Advance & Secure
 --
 -- Orders go through the database (RMCommander:AutoOrder -> bridge -> bot_order -> executor), so the browser
 -- shows the AI's plan like a human's; the executor hands an automatic order to the SquadLeaderAI. A human
@@ -23,6 +26,8 @@ CommanderAI = class('CommanderAI')
 local m_Bots = require('SquadAI/Bots')
 local m_SquadLeaderAI = require('SquadAI/SquadLeaderAI')
 local m_Armour = require('SquadAI/Armour')
+local m_Insurgency = require('SquadAI/Insurgency')
+local m_Demolition = require('SquadAI/Demolition')
 local m_Logger = {
 	Write = function(_, p_Text) print('[CommanderAI] ' .. tostring(p_Text)) end,
 	Error = function(_, p_Text) print('[CommanderAI] ERROR ' .. tostring(p_Text)) end,
@@ -72,6 +77,7 @@ end
 function CommanderAI:OnRMState(p_State)
 	self.m_State = p_State
 	self.m_StateAt = m_Utilities:GetTime()
+	m_Insurgency:OnState(p_State)
 end
 
 ---Kits of the players as RealityMod reports them (playerId -> kit name).
@@ -251,18 +257,18 @@ function CommanderAI._ArmourPlan(p_Keys, p_Squads, p_LogisticsSquad, p_Size, p_N
 	return s_Plan
 end
 
-function CommanderAI:_Assign(p_Team, p_Squad, p_Kind, p_X, p_Y, p_Z, p_Ref, p_Now, p_Armour, p_Threat)
+function CommanderAI:_Assign(p_Team, p_Squad, p_Kind, p_X, p_Y, p_Z, p_Ref, p_Now, p_Armour, p_Threat, p_Cache)
 	-- a squad with a human squad leader takes that human's orders (SL markers), not the AI's
 	if m_SquadLeaderAI:IsHumanLed(p_Team, p_Squad) then return end
 	local s_Key = p_Team .. ':' .. p_Squad
 	local s_Old = self.m_Plan[s_Key]
 	if s_Old ~= nil and s_Old.kind == p_Kind and math.abs(s_Old.x - p_X) < 3 and math.abs(s_Old.z - p_Z) < 3
-		and s_Old.armour == p_Armour and p_Now - s_Old.at < REISSUE then
+		and s_Old.armour == p_Armour and s_Old.cache == p_Cache and p_Now - s_Old.at < REISSUE then
 		return
 	end
-	self.m_Plan[s_Key] = { kind = p_Kind, x = p_X, y = p_Y, z = p_Z, ref = p_Ref, at = p_Now, armour = p_Armour }
+	self.m_Plan[s_Key] = { kind = p_Kind, x = p_X, y = p_Y, z = p_Z, ref = p_Ref, at = p_Now, armour = p_Armour, cache = p_Cache }
 	-- the squad leader AI gets it at once; the database copy (for the browser and the status flow) follows
-	m_SquadLeaderAI:SetObjective(p_Team, p_Squad, { kind = p_Kind, x = p_X, y = p_Y, z = p_Z, ref = p_Ref, armour = p_Armour,
+	m_SquadLeaderAI:SetObjective(p_Team, p_Squad, { kind = p_Kind, x = p_X, y = p_Y, z = p_Z, ref = p_Ref, armour = p_Armour, cache = p_Cache,
 		threat = p_Threat and { x = p_Threat.x, y = p_Threat.y, z = p_Threat.z } or nil })
 	Events:Dispatch('RMCommander:AutoOrder', {
 		team = p_Team, targetKind = 'squad', targetId = p_Squad,
@@ -308,6 +314,23 @@ function CommanderAI:_LogisticsSquad(p_Team, p_Squads, p_Now)
 	return s_Best
 end
 
+---The squads' tasks in Insurgency: squad -> SquadAI/Insurgency's objective.
+function CommanderAI:_PlanInsurgency(p_Team, p_Squads, p_Base, p_Now)
+	local s_Kits = self:Kits()
+	local function here(p_Squad)
+		local _, s_Alive = m_Bots:Members(p_Team, p_Squad)
+		return s_Alive[1] ~= nil and m_Bots:Pos(s_Alive[1]) or nil
+	end
+	-- the dead count too: they come back with the kit
+	local function c4(p_Squad)
+		for _, l_Bot in ipairs((m_Bots:Members(p_Team, p_Squad))) do
+			if m_Demolition:HasC4(s_Kits[l_Bot.id] or s_Kits[tostring(l_Bot.id)]) then return true end
+		end
+		return false
+	end
+	return m_Insurgency:Plan(p_Team, p_Squads, here, c4, p_Base, _Base(self.m_State, p_Team == 1 and 2 or 1), p_Now)
+end
+
 function CommanderAI:_PlanTeam(p_Team, p_Now)
 	local s_State = self.m_State
 	local s_Round = s_State.round and tostring(s_State.round.state) or ''
@@ -327,6 +350,17 @@ function CommanderAI:_PlanTeam(p_Team, p_Now)
 
 	local s_Lane = _Lane(s_State.flags or {})
 	local s_Attack, s_Defend = _Targets(p_Team, s_Lane)
+	local s_Insurgency, s_Search = {}, nil
+	if m_Insurgency:IsActive(s_State) then
+		s_Insurgency = self:_PlanInsurgency(p_Team, s_Squads, s_Base, p_Now)
+		-- for the logistics and the armour: from the main base to the cache the team has found, or the cache it guards
+		local s_Cache = m_Insurgency:Cache(p_Team)
+		local s_Row = s_Cache ~= nil and { name = 'cache ' .. s_Cache.id, x = s_Cache.x, y = s_Cache.y, z = s_Cache.z } or nil
+		-- nothing found yet: armour goes along with the first squad's search
+		local s_First = s_Insurgency[s_Squads[1]]
+		if s_Row == nil and s_First ~= nil then s_Search = { name = s_First.ref, x = s_First.x, y = s_First.y, z = s_First.z } end
+		if p_Team == 1 then s_Attack, s_Defend = s_Row, s_Base else s_Attack, s_Defend = nil, s_Row end
+	end
 	-- where the enemy comes from: the flag it holds next to ours, else its main base
 	local s_Threat = s_Attack or _Base(s_State, p_Team == 1 and 2 or 1)
 	local s_Count = #s_Squads
@@ -351,7 +385,7 @@ function CommanderAI:_PlanTeam(p_Team, p_Now)
 		function(p_Squad) return #(m_Bots:Members(p_Team, p_Squad)) end,
 		function(p_Squad, p_Name) return m_Armour:Near(p_Team, p_Squad, p_Name, p_Now) end)
 	local function road(p_Flag) return p_Flag ~= nil and (self.m_NoRoad[_FlagKey(p_Team, p_Flag.name)] or 0) <= p_Now and p_Flag or nil end
-	local s_Mounted = road(s_Attack) or road(s_Defend) -- none: the crews go as infantry
+	local s_Mounted = road(s_Attack) or road(s_Search) or road(s_Defend) -- none: the crews go as infantry
 	local s_Index = 0
 	for _, l_Squad in ipairs(s_Squads) do
 		s_Index = s_Index + 1
@@ -360,7 +394,7 @@ function CommanderAI:_PlanTeam(p_Team, p_Now)
 		elseif (self.m_Support[p_Team .. ':' .. l_Squad] or 0) > p_Now then
 			-- on a support task: the plan leaves it alone until that runs out
 		elseif s_Armour[l_Squad] ~= nil and s_Mounted ~= nil then
-			self:_Assign(p_Team, l_Squad, s_Mounted == s_Attack and 'attack' or 'defend', s_Mounted.x, s_Mounted.y, s_Mounted.z, s_Mounted.name, p_Now, s_Armour[l_Squad])
+			self:_Assign(p_Team, l_Squad, s_Mounted ~= s_Defend and 'attack' or 'defend', s_Mounted.x, s_Mounted.y, s_Mounted.z, s_Mounted.name, p_Now, s_Armour[l_Squad])
 		elseif l_Squad == s_LogisticsSquad then
 			-- logistics. The FOB site lies on the line defend -> attack, FOB_BEHIND short of the attack
 			local s_Dx, s_Dz = s_Attack.x - s_Defend.x, s_Attack.z - s_Defend.z
@@ -370,6 +404,9 @@ function CommanderAI:_PlanTeam(p_Team, p_Now)
 			local s_Z = s_Attack.z - s_Dz / s_Len * s_Back
 			local s_Y = (s_Attack.y + s_Defend.y) / 2 -- the ground is found on the way (route end + raycast)
 			self:_Assign(p_Team, l_Squad, 'fob', s_X, s_Y, s_Z, s_Attack.name, p_Now)
+		elseif s_Insurgency[l_Squad] ~= nil then
+			local s_Task = s_Insurgency[l_Squad]
+			self:_Assign(p_Team, l_Squad, s_Task.kind, s_Task.x, s_Task.y, s_Task.z, s_Task.ref, p_Now, nil, s_Task.threat, s_Task.cache)
 		elseif s_Attack ~= nil and s_Index <= s_Attackers then
 			self:_Assign(p_Team, l_Squad, 'attack', s_Attack.x, s_Attack.y, s_Attack.z, s_Attack.name, p_Now)
 		elseif s_Defend ~= nil then
