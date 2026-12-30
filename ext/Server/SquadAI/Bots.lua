@@ -46,6 +46,7 @@ function Bots:__init()
 end
 
 function Bots:OnBotState(p_Rows)
+	if type(p_Rows) == 'string' then p_Rows = json.decode(p_Rows) end -- a table from an older fun-bots
 	if type(p_Rows) ~= 'table' then return end
 	for _, l_Row in ipairs(p_Rows) do
 		if type(l_Row) == 'table' and l_Row.p ~= nil then
